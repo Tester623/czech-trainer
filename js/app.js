@@ -107,6 +107,9 @@ async function loadData() {
   const nounOk = new Set(W.filter(w => w.p === 'noun' && w.f && w.v && cz.genderKey(w.g) && !cz.pluralOnly(w)).map(w => w.id));
   PAIRS = PAIRS.filter(([a, n]) => W[a].a && nounOk.has(n));
   CLOZE.forEach((c, i) => { for (const k of c.c) (clozeByCase[k] ||= []).push(i); });
+  // mistakes point at exercise numbers: after the exercise set changes they are meaningless
+  const sig = CLOZE.length + ':' + SENT.length;
+  if (S.clozeSig !== sig) { S.caseMiss = []; S.clozeSig = sig; save(); }
 }
 
 // ---------- word info rendering ----------
@@ -421,13 +424,14 @@ function genCloze(focus) {
   if (miss && Math.random() < 0.6) k = miss.k;
   else {
     const c = focus || weighted([2, 3, 4, 6, 7], caseWeights([2, 3, 4, 6, 7]));
-    const list = clozeByCase[c] || [];
+    const list = clozePool(c);
     for (let t = 0; t < 40; t++) {
       const x = pick(list);
       if (qs.recent.has('c' + x)) continue;
       k = x;
       if (CLOZE[x].c.length === 1) break;
     }
+    if (k == null) k = pick(list);           // everything was used recently: allow a repeat
   }
   qs.recent.add('c' + k);
   const cl = CLOZE[k];
@@ -451,7 +455,7 @@ function genCons(focus) {
   const it = weighted(list, caseWeights(list.map(x => x.c)));
   for (let t = 0; t < 30; t++) {
     // mostly real combinations seen in sentences (nový dům), sometimes random ones
-    const [aId, nId] = PAIRS.length && Math.random() < 0.95 ? pick(PAIRS) : [pick(adjPool), pick(nounPool)];
+    const [aId, nId] = pick(pairPool());
     const noun = W[nId], adj = W[aId];
     const num = it.pl ? 'p' : (Math.random() < 0.25 ? 'p' : 's');
     const gk = cz.genderKey(noun.g);
@@ -468,7 +472,7 @@ function genCons(focus) {
     const wrong = shuffle(uniq([2, 3, 4, 6, 7, 1].filter(c => c !== it.c).flatMap(c => make(c)).filter(s => !accept.has(s.toLowerCase()))));
     if (wrong.length < 3) continue;
     const ruN = noun.ru.split(/[,;(]/)[0].trim(), ruA = adj.ru.split(/[,;(]/)[0].trim();
-    return choiceItem({ t: 'cons', p: it.p, hint: it.hint, num, adj: adj.id, noun: noun.id, ans, accept, cases: [it.c], ruHint: `${ruA} ${ruN}` }, ans, wrong);
+    return choiceItem({ t: 'cons', p: it.p, hint: it.hint, num, adj: adj.id, noun: noun.id, ans, accept, cases: [it.c], ruHint: `${ruA} + ${ruN}` }, ans, wrong);
   }
   return genCloze(focus);
 }
@@ -484,6 +488,29 @@ function genTable(focus) {
 }
 
 const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable };
+
+// Exercises use only words the user studies or very frequent ones, in sentences without rare words.
+const familiar = id => !!S.cards['r' + id];
+function clozePool(c) {
+  const cache = qs.pools ||= {};
+  if (cache['c' + c]) return cache['c' + c];
+  const all = clozeByCase[c] || [];
+  const strict = all.filter(i => CLOZE[i].d <= 4000 && (familiar(CLOZE[i].w) || rankPos[CLOZE[i].w] < 1500));
+  const mine = strict.filter(i => familiar(CLOZE[i].w));
+  // mostly words from the user's own cards, frequent ones as filler
+  let pool = mine.length >= 40 ? mine.concat(strict.filter(i => !familiar(CLOZE[i].w)).slice(0, Math.floor(mine.length / 3))) : strict;
+  if (pool.length < 30) pool = all.filter(i => CLOZE[i].d <= 8000 && rankPos[CLOZE[i].w] < 3000);
+  return cache['c' + c] = pool.length ? pool : all;
+}
+function pairPool() {
+  const cache = qs.pools ||= {};
+  if (cache.pairs) return cache.pairs;
+  const ok = id => familiar(id) || rankPos[id] < 2500;
+  const odd = new Set(['spojený stát']);   // set phrases that live only in the plural
+  let pool = PAIRS.filter(([a, n, c]) => ok(a) && ok(n) && (c >= 2 || (familiar(a) && familiar(n))) && !odd.has(W[a].w + ' ' + W[n].w));
+  if (pool.length < 50) pool = PAIRS.filter(([, , c]) => c >= 2);
+  return cache.pairs = pool.length ? pool : PAIRS;
+}
 
 function startQuiz(kind, opts = {}) {
   qs = { kind, mode: opts.mode || 'mix', focus: opts.focus || null, len: opts.len || 20, i: 0, ok: 0, n: 0,
@@ -635,7 +662,7 @@ function renderQuiz() {
     const w = W[q.w];
     const before = q.sent.slice(0, CLOZE[q.k].a), after = q.sent.slice(CLOZE[q.k].b);
     const ok = q.answered === q.correct;
-    const gap = q.answered === null ? '<span class="gap">?</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
+    const gap = q.answered === null ? '<span class="gap">___</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
     h += `<div class="hint">Поставь слово в нужную форму</div><div class="sent">${esc(before)}${gap}${esc(after)}</div>
       <div class="hint"><b>${esc(w.w)}</b> — ${esc(w.ru)}${q.answered !== null ? speakBtn(q.sent) : ''}</div>`;
     h += qs.typed ? typeHtml(q) : optionsHtml(q);
