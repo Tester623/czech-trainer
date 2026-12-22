@@ -626,11 +626,14 @@ function clozePool(c) {
   const cache = qs.pools ||= {};
   if (cache['c' + c]) return cache['c' + c];
   const all = clozeByCase[c] || [];
-  const strict = all.filter(i => CLOZE[i].d <= 4000 && (familiar(CLOZE[i].w) || rankPos[CLOZE[i].w] < 1500));
+  const hand = all.filter(i => CLOZE[i].m);               // hand-written sentences: always in, counted twice
+  const tat = all.filter(i => !CLOZE[i].m);
+  const strict = tat.filter(i => CLOZE[i].d <= 4000 && (familiar(CLOZE[i].w) || rankPos[CLOZE[i].w] < 1500));
   const mine = strict.filter(i => familiar(CLOZE[i].w));
   // mostly words from the user's own cards, frequent ones as filler
   let pool = mine.length >= 40 ? mine.concat(strict.filter(i => !familiar(CLOZE[i].w)).slice(0, Math.floor(mine.length / 3))) : strict;
-  if (pool.length < 30) pool = all.filter(i => CLOZE[i].d <= 8000 && rankPos[CLOZE[i].w] < 3000);
+  if (pool.length < 30) pool = tat.filter(i => CLOZE[i].d <= 8000 && rankPos[CLOZE[i].w] < 3000);
+  pool = pool.concat(hand, hand);
   return cache['c' + c] = pool.length ? pool : all;
 }
 function pairPool() {
