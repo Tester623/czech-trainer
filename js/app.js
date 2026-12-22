@@ -33,7 +33,7 @@ const DEFAULTS = { newPerDay: 10, retention: 0.9, acad: 3, tts: true, caseMode: 
 let S = load();
 
 function blank() {
-  return { v: 1, cards: {}, settings: { ...DEFAULTS }, days: {}, caseStat: {}, caseTot: {}, caseMiss: [], placed: false, created: Date.now() };
+  return { v: 1, cards: {}, settings: { ...DEFAULTS }, days: {}, caseStat: {}, caseTot: {}, caseMiss: [], valMiss: [], flags: {}, placed: false, created: Date.now() };
 }
 function load() {
   try {
@@ -92,12 +92,15 @@ document.addEventListener('pointerdown', activity, true);
 document.addEventListener('keydown', activity, true);
 
 // ---------- data ----------
-let W = [], SENT = [], CLOZE = [], PHR = [], PAIRS = [];
+let W = [], SENT = [], CLOZE = [], PHR = [], PAIRS = [], VAL = [];
+let byWord = new Map(), verbIds = [];
 let byRank = [], rankPos = [], acadIds = [], nounPool = [], adjPool = [], clozeByCase = {};
 
 async function loadData() {
   const get = n => fetch('data/' + n).then(r => { if (!r.ok) throw new Error(n + ' ' + r.status); return r.json(); });
-  [W, SENT, CLOZE, PHR, PAIRS] = await Promise.all(['words.json', 'sentences.json', 'cloze.json', 'phrases.json', 'pairs.json'].map(get));
+  [W, SENT, CLOZE, PHR, PAIRS, VAL] = await Promise.all(['words.json', 'sentences.json', 'cloze.json', 'phrases.json', 'pairs.json', 'valency.json'].map(get));
+  for (const w of W) if (!byWord.has(w.w)) byWord.set(w.w, w);
+  verbIds = W.filter(w => w.p === 'verb' && w.f && w.f.length === 8 && w.f.slice(0, 7).every(Boolean)).map(w => w.id);
   byRank = W.map(w => w.id).sort((a, b) => W[a].r - W[b].r);
   byRank.forEach((id, i) => { rankPos[id] = i; });
   acadIds = byRank.filter(i => W[i].tp);
@@ -278,6 +281,7 @@ function renderWords() {
     if (prod) h += `<div class="tr">${esc(w.w)}${speakBtn(w.w)}</div>`;
     else h += `<div class="tr">${esc(w.ru)}</div>`;
     if (w.en) h += `<div class="en">${esc(w.en)}</div>`;
+    h += flagBtn(w.id);
     const g = grammarLine(w);
     if (g) h += `<div class="gram">${g}</div>`;
     h += exampleHtml(w);
@@ -347,7 +351,7 @@ function undoWord() {
 
 // ---------- quiz engine (lazy mode, cases, placement) ----------
 let qs = null;
-const LAZY_MIX = [['word', 0.5], ['cloze', 0.35], ['prep', 0.15]];
+const LAZY_MIX = [['word', 0.45], ['cloze', 0.25], ['prep', 0.08], ['gov', 0.12], ['verb', 0.1]];
 
 function learnedIds() {
   return Object.keys(S.cards).filter(k => k[0] === 'r' && S.cards[k].s !== undefined).map(k => +k.slice(1));
@@ -487,7 +491,134 @@ function genTable(focus) {
   return { t: 'table', w: w.id, hide: hide.sort((a, b) => a - b), cases: [], typed: true };
 }
 
-const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable };
+// ---------- government: verbs, adjectives, nouns and bookish phrases with their case ----------
+const valKey = v => v[0] + '|' + v[1];
+const govCase = g => +(g.match(/\+(\d)/) || [])[1] || 0;
+const govClean = g => g.replace(/\s*\(.*\)/, '');
+const govLabel = g => { const m = govClean(g).match(/^(?:(\S+) )?\+(\d)$/); return m ? (m[1] ? `${m[1]} + ${m[2]}. pád` : `${m[2]}. pád`) : g; };
+function genGov(focus) {
+  const now = Date.now();
+  let list = VAL.map((_, i) => i);
+  if (focus) { const f = list.filter(i => govCase(VAL[i][1]) === focus); if (f.length) list = f; }
+  const inList = new Set(list.map(i => valKey(VAL[i])));
+  const idx = new Map(VAL.map((v, i) => [valKey(v), i]));
+  let k = null;
+  const miss = S.valMiss.find(m => m.due <= now && inList.has(m.key) && !qs.recent.has('v' + m.key));
+  if (miss && Math.random() < 0.6) k = idx.get(miss.key);
+  else {
+    for (let t = 0; t < 30 && k == null; t++) { const x = pick(list); if (!qs.recent.has('v' + valKey(VAL[x]))) k = x; }
+    if (k == null) k = pick(list);
+  }
+  const v = VAL[k], [head, gov, ru, before, after, opts] = v, key = valKey(v);
+  qs.recent.add('v' + key);
+  const c = govCase(gov);
+  const base = { t: 'gov', key, head, gov, ru, before, after, full: before + opts[0] + after, cases: c ? [c] : [] };
+  if (Math.random() < 0.4) {
+    // "which case does it take?" — distractors share the preposition or the case
+    const own = new Set(VAL.filter(x => x[0] === head).map(x => govClean(x[1])));
+    const parts = g => (govClean(g).match(/^(?:(\S+) )?\+(\d)$/) || []).slice(1);
+    const [p0, c0] = parts(gov);
+    const score = g => { const [p, cc] = parts(g); return (p === p0 ? 2 : 0) + (cc === c0 ? 1 : 0) + Math.random(); };
+    const wrong = uniq(VAL.map(x => govClean(x[1]))).filter(g => !own.has(g)).sort((a, b) => score(b) - score(a)).slice(0, 3);
+    const ans = govLabel(gov);
+    return choiceItem({ ...base, mode: 'which', ans, choiceOnly: true }, ans, wrong.map(govLabel));
+  }
+  const ans = opts[0];
+  return choiceItem({ ...base, mode: 'fill', ans, accept: new Set([ans.toLowerCase()]) }, ans, opts.slice(1));
+}
+
+// ---------- verbs: aspect pairs, present by person, past, future ----------
+const PERS = ['já', 'ty', 'on / ona', 'my', 'vy', 'oni'];
+const BUDU = ['budu', 'budeš', 'bude', 'budeme', 'budete', 'budou'];
+const firstRu = w => w.ru.split(/[;,(]/)[0].trim();
+function verbPool() {
+  const cache = qs.pools ||= {};
+  if (cache.verbs) return cache.verbs;
+  const impersonal = new Set(['dařit', 'záležet', 'pršet', 'sněžit', 'stýskat', 'mrzet', 'zachtít', 'ulevit', 'zbýt', 'zbývat', 'chybět', 'jednat']);
+  let pool = verbIds.filter(id => !impersonal.has(W[id].w) && (familiar(id) || rankPos[id] < 1500));
+  if (pool.length < 60) pool = verbIds.filter(id => !impersonal.has(W[id].w) && rankPos[id] < 2500);
+  return cache.verbs = pool;
+}
+// spoken -u/-ou next to bookish -i/-í: píši/píšu, pijí/pijou
+function personForms(w, i) {
+  const out = w.f[i].split('/');
+  const f0 = w.f[0].split('/')[0];
+  if (/[šžjčřť]i$/.test(f0) && /e$/.test(w.f[2])) {
+    if (i === 0) out.push(f0.slice(0, -1) + 'u');
+    if (i === 5) out.push(...out.filter(x => x.endsWith('í')).map(x => x.slice(0, -1) + 'ou'));
+  }
+  return uniq(out);
+}
+function pastForms(w) {
+  const m = w.f[6].split('/')[0];
+  const stem = m.endsWith('šel') ? m.slice(0, -2) + 'l' : m;    // šel → šla, šli
+  return [['on', m], ['ona', stem + 'a'], ['já (муж.)', m + ' jsem'], ['ty (муж.)', m + ' jsi'], ['my', stem + 'i jsme'], ['oni', stem + 'i']];
+}
+function verbItem(w, kind) {
+  const asp = w.asp === 'pf' ? 'сов.' : w.asp === 'impf' ? 'несов.' : '';
+  const base = { t: 'verb', kind, id: w.id, cases: [] };
+  const done = (prompt, hint, accept, wrong, note) => {
+    accept = uniq(accept);
+    wrong = uniq(wrong).filter(x => x && !accept.includes(x.toLowerCase()));
+    if (wrong.length < 3) return null;
+    const ans = accept[0];
+    return choiceItem({ ...base, prompt, hint, ans, accept: new Set(accept.map(x => x.toLowerCase())), note }, ans, shuffle(wrong));
+  };
+  if (kind === 'conj') {
+    const i = rnd(6);
+    const acc = personForms(w, i);
+    const others = [0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => w.f[j].split('/')[0]);
+    const note = w.asp === 'pf' ? 'у совершенного вида эта форма — будущее время' : 'настоящее время';
+    return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · ${asp} · ${w.asp === 'pf' ? 'будущее' : 'настоящее'}`, acc, [...others, w.f[7]], note);
+  }
+  if (kind === 'past') {
+    const forms = pastForms(w);
+    const i = rnd(forms.length);
+    const wrong = forms.filter((_, j) => j !== i).map(x => x[1]);
+    return done(`${forms[i][0]} + ${w.w}`, `${firstRu(w)} · прошедшее время`, [forms[i][1]], shuffle(wrong).concat(w.f[2]), 'прошедшее: -l/-la/-li + jsem, jsi, jsme, jste (в 3-м лице без связки)');
+  }
+  if (kind === 'asp') {
+    if (w.asp !== 'pf' && w.asp !== 'impf') return null;
+    const pair = (w.pair || []).map(x => byWord.get(x)).filter(x => x && x.p === 'verb');
+    if (!pair.length) return null;
+    const ans = pair[0];
+    const skip = new Set([w.w, ...(w.pair || [])]);
+    const tail = ans.w.slice(-4);
+    const want = w.asp === 'pf' ? 'impf' : 'pf';
+    const near = verbIds.map(id => W[id]).filter(x => !skip.has(x.w) && x.asp === want);
+    const similar = shuffle(near.filter(x => x.w.endsWith(tail) || (w.w.length > 4 && x.w.endsWith(w.w.slice(-5))))).map(x => x.w);
+    const close = shuffle(near.filter(x => Math.abs(rankPos[x.id] - rankPos[w.id]) < 400)).map(x => x.w);
+    const other = want === 'pf' ? 'совершенный' : 'несовершенный';
+    return done(`${w.w} → ?`, `${firstRu(w)} · ${asp} вид → ${other}`, pair.map(x => x.w), [...similar.slice(0, 2), ...close],
+      `пара: ${w.w} (${asp}) — ${pair.map(x => x.w).join(', ')}`);
+  }
+  if (kind === 'fut') {
+    const i = rnd(6);
+    if (w.asp === 'pf') {
+      return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · будущее время (сов. вид)`, personForms(w, i),
+        [`${BUDU[i]} ${w.w}`, w.f[6].split('/')[0], ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => w.f[j].split('/')[0])],
+        'совершенный вид: будущее = формы «настоящего» (udělám). «budu udělat» — ошибка');
+    }
+    if (w.asp !== 'impf') return null;
+    const pf = (w.pair || []).map(x => byWord.get(x)).find(x => x && x.p === 'verb');
+    const wrong = [w.f[i].split('/')[0], ...(pf ? [`${BUDU[i]} ${pf.w}`] : []), ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => `${BUDU[j]} ${w.w}`)];
+    return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · будущее время (несов. вид)`, [`${BUDU[i]} ${w.w}`], wrong.slice(0, 2).concat(shuffle(wrong.slice(2))),
+      'несовершенный вид: будущее = budu, budeš… + инфинитив');
+  }
+  return null;
+}
+function genVerb() {
+  for (let t = 0; t < 40; t++) {
+    const id = pick(verbPool());
+    if (qs.recent.has('vb' + id) && t < 30) continue;
+    const it = verbItem(W[id], weighted(['conj', 'past', 'asp', 'fut'], [0.3, 0.2, 0.3, 0.2]));
+    if (it) { qs.recent.add('vb' + id); return it; }
+  }
+  return genGov();
+}
+
+const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb };
+const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word';
 
 // Exercises use only words the user studies or very frequent ones, in sentences without rare words.
 const familiar = id => !!S.cards['r' + id];
@@ -523,7 +654,7 @@ function genNext() {
     const t = weighted(LAZY_MIX.map(x => x[0]), LAZY_MIX.map(x => x[1]));
     return GEN[t]();
   }
-  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep'], [0.5, 0.35, 0.15])](focus);
+  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov'], [0.45, 0.3, 0.1, 0.15])](focus);
   if (mode === 'miss') return genCloze(focus);
   return GEN[mode](focus);
 }
@@ -534,7 +665,7 @@ function nextQ() {
   qs.cur.answered = null;
   qs.cur.typedOk = null;
   render();
-  if (qs.cur.t === 'table' || (qs.typed && qs.cur.t !== 'prep' && qs.cur.t !== 'word')) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
+  if (qs.cur.t === 'table' || isTyped(qs.cur)) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
 }
 function updateCase(c, ok) {
   const s = S.caseStat[c] ||= { ok: 0, n: 0 };
@@ -549,6 +680,10 @@ function record(q, ok) {
   if (q.t === 'cloze') {
     S.caseMiss = S.caseMiss.filter(m => m.k !== q.k);
     if (!ok) { S.caseMiss.push({ k: q.k, due: Date.now() + 10 * 60e3 }); if (S.caseMiss.length > 300) S.caseMiss.shift(); }
+  }
+  if (q.t === 'gov') {
+    S.valMiss = (S.valMiss || []).filter(m => m.key !== q.key);
+    if (!ok) S.valMiss.push({ key: q.key, due: Date.now() + 10 * 60e3 });
   }
   if (q.t === 'word') {
     const key = 'r' + q.id, card = S.cards[key];
@@ -633,6 +768,12 @@ function explainHtml(q) {
     h += ` · ${esc(caseTxt)}`;
     if (q.prep) h += `<br><b>${esc(q.prep)}</b> — ${esc(cz.prepInfo(q.prep))}`;
     if (q.ru) h += `<div class="ru">${esc(q.ru)}</div>`;
+  } else if (q.t === 'gov') {
+    h += ` · <b>${esc(q.head)}</b> ${esc(govLabel(q.gov))} — ${esc(q.ru)}<div class="ru">${esc(q.full)}${speakBtn(q.full)}</div>`;
+  } else if (q.t === 'verb') {
+    h += ` · <b>${esc(q.ans)}</b><br><span class="small">${esc(q.note)}</span>`;
+    const w = W[q.id];
+    if (!ok) h += `<div class="small">${grammarLine(w)}</div>`;
   } else if (q.t === 'cons') {
     const c = q.cases[0];
     h += ` · <b>${esc(q.ans)}</b><br>${esc(q.p)} — ${esc(cz.prepInfo(q.p))}`;
@@ -640,7 +781,7 @@ function explainHtml(q) {
     h += `<br><b>${esc(q.p)}</b> — ${esc(cz.prepInfo(q.p))}`;
   } else if (q.t === 'word') {
     const w = W[q.id];
-    h += ` · <b>${esc(w.w)}</b> — ${esc(w.ru)}`;
+    h += ` · <b>${esc(w.w)}</b> — ${esc(w.ru)} ${flagBtn(w.id)}`;
     const g = grammarLine(w);
     if (g) h += `<div class="small">${g}</div>`;
   }
@@ -665,7 +806,7 @@ function renderQuiz() {
     const gap = q.answered === null ? '<span class="gap">___</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
     h += `<div class="hint">Поставь слово в нужную форму</div><div class="sent">${esc(before)}${gap}${esc(after)}</div>
       <div class="hint"><b>${esc(w.w)}</b> — ${esc(w.ru)}${q.answered !== null ? speakBtn(q.sent) : ''}</div>`;
-    h += qs.typed ? typeHtml(q) : optionsHtml(q);
+    h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
   } else if (q.t === 'prep') {
     h += `<div class="hint">Какой падеж?</div><div class="prompt">${esc(q.p)} + ?</div>${q.ctx ? `<div class="hint">${esc(q.ctx)}</div>` : ''}`;
     h += optionsHtml(q);
@@ -674,7 +815,21 @@ function renderQuiz() {
     h += `<div class="hint">Собери словосочетание${q.num === 'p' ? ' <span class="tag new">мн. ч.</span>' : ''}</div>
       <div class="prompt">${esc(q.p)} + ${esc(adj.w)} ${esc(noun.w)}</div>
       <div class="hint">${esc(q.hint)} · ${esc(q.ruHint)}</div>`;
-    h += qs.typed ? typeHtml(q) : optionsHtml(q);
+    h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'gov') {
+    if (q.mode === 'which') {
+      h += `<div class="hint">Чего требует?</div><div class="prompt">${esc(q.head)} + ?</div><div class="hint">${esc(q.ru)}</div>`;
+    } else {
+      const ok = q.answered === q.correct;
+      const gap = q.answered === null ? '<span class="gap">___</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
+      h += `<div class="hint">Управление: вставь форму</div><div class="sent">${esc(q.before)}${gap}${esc(q.after)}</div>
+        <div class="hint"><b>${esc(q.head)}</b> — ${esc(q.ru)}</div>`;
+    }
+    h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'verb') {
+    const title = { conj: 'Спряжение', past: 'Прошедшее время', asp: 'Видовая пара', fut: 'Будущее время' }[q.kind];
+    h += `<div class="hint">${title}</div><div class="prompt">${esc(q.prompt)}</div><div class="hint">${esc(q.hint)}</div>`;
+    h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
   } else if (q.t === 'table') {
     return renderTableQ(q);
   }
@@ -715,6 +870,8 @@ function renderQuizDone() {
     h += `<h2>Ошибки</h2><ul class="list">` + wrong.map(({ q }) => {
       if (q.t === 'word') { const w = W[q.id]; return `<li><span class="w">${esc(w.w)}</span><span class="r">${esc(w.ru)}</span></li>`; }
       if (q.t === 'prep') return `<li><span class="w">${esc(q.p)}</span><span class="r">${esc(cz.prepInfo(q.p))}</span></li>`;
+      if (q.t === 'gov') return `<li><span class="w">${esc(q.head)} ${esc(govLabel(q.gov))}</span><span class="r">${esc(q.full)}</span></li>`;
+      if (q.t === 'verb') return `<li><span class="w">${esc(q.prompt)} → ${esc(q.ans)}</span><span class="r">${esc(q.note)}</span></li>`;
       return `<li><span class="w">${esc(q.ans)}</span><span class="r">${esc(q.cases.map(c => c + '. pád').join(' / '))}</span></li>`;
     }).join('') + '</ul>';
   }
@@ -883,6 +1040,12 @@ function renderCases() {
     ['prep', '→', 'Предлоги', 'какой падеж требует предлог'],
   ];
   if (missN) modes.push(['miss', '↺', `Ошибки (${missN})`, 'предложения, где ты ошибся']);
+  const more = [
+    ['gov', 'Ⓡ', 'Управление', `zabývat se + 7, vzhledem k + 3… (${VAL.length} оборотов)`],
+    ['verb', '⇄', 'Глаголы', 'вид, спряжение, прошедшее, будущее'],
+  ];
+  const card = ([m, ico, t, d]) => `<div class="card tap big-action" data-act="cases-start" data-m="${m}"><div class="ico">${ico}</div><div class="txt"><b>${t}</b><span class="muted small">${d}</span></div></div>`;
+  h += more.map(card).join('') + '<h3>Падежи</h3>';
   h += modes.map(([m, ico, t, d]) => `<div class="card tap big-action" data-act="cases-start" data-m="${m}"><div class="ico">${ico}</div><div class="txt"><b>${t}</b><span class="muted small">${d}</span></div></div>`).join('');
   h += `<div class="card"><b>Точность</b>${caseBars()}<p class="small muted">Задания чаще дают падежи, где ты ошибаешься.</p></div>`;
   view().innerHTML = h;
@@ -896,7 +1059,7 @@ function renderLazyStart() {
 // reference
 let refTab = 'cases', refQuery = '';
 function renderRef() {
-  const tabs = [['cases', 'Падежи'], ['preps', 'Предлоги'], ['nouns', 'Склонения'], ['adj', 'Прилаг.'], ['phr', 'Связки'], ['dict', 'Словарь']];
+  const tabs = [['cases', 'Падежи'], ['preps', 'Предлоги'], ['gov', 'Управление'], ['nouns', 'Склонения'], ['adj', 'Прилаг.'], ['phr', 'Связки'], ['dict', 'Словарь']];
   let h = `<h1>Справка</h1><div class="chips">${tabs.map(([k, t]) => `<button class="${refTab === k ? 'on' : ''}" data-act="ref" data-t="${k}">${t}</button>`).join('')}</div>`;
   if (refTab === 'cases') {
     const zena = W.find(w => w.w === 'žena'), hrad = W.find(w => w.w === 'hrad');
@@ -909,6 +1072,12 @@ function renderRef() {
     for (const [p, c] of cz.PREP_Q) (groups[c] ||= new Set()).add(p);
     h += [2, 3, 4, 6, 7].map(c => `<h3>${c}. pád — ${cz.CASES[c].cz}</h3><ul class="list">` +
       [...groups[c]].map(p => `<li><span class="w">${esc(p)}</span><span class="r">${esc(cz.prepInfo(p))}</span></li>`).join('') + '</ul>').join('');
+  } else if (refTab === 'gov') {
+    const groups = {};
+    for (const v of VAL) (groups[govCase(v[1])] ||= []).push(v);
+    h += `<p class="small muted">Что требует глагол, прилагательное или оборот. Тренировка: Падежи → Управление.</p>`;
+    h += [2, 3, 4, 6, 7].filter(c => groups[c]).map(c => `<h3>${c}. pád — ${cz.CASES[c].cz}</h3><ul class="list">` +
+      groups[c].map(([hd, g, ru, b, a, o]) => `<li><span class="w">${esc(hd)} <span class="muted">${esc(govLabel(g))}</span></span><span class="r">${esc(ru)}<br><span class="small">${esc(b + o[0] + a)}</span></span></li>`).join('') + '</ul>').join('');
   } else if (refTab === 'nouns') {
     h += `<p class="small muted">Образец (vzor) определяется по роду и окончаниям 1. и 2. падежа.</p>`;
     for (const [v, d] of Object.entries(cz.PATTERNS)) {
@@ -957,7 +1126,7 @@ function renderWordPage(id) {
     <div class="meta">${esc(posLabel(w))}${w.tp ? `<span class="tag">${esc(w.tp)}</span>` : ''}</div></div>
     <div class="tr">${esc(w.ru)}</div>${w.en ? `<div class="en">${esc(w.en)}</div>` : ''}${grammarLine(w) ? `<div class="gram">${grammarLine(w)}</div>` : ''}
     ${exampleHtml(w, 2)}</div>${formsTable(w) ? `<h3>Формы</h3>${formsTable(w)}` : ''}</div>
-    <p class="small muted">${esc(status)} · частотность №${rankPos[id] + 1}</p>
+    <p class="small muted">${esc(status)} · частотность №${rankPos[id] + 1} ${flagBtn(id)}</p>
     <div class="row"><button class="btn-wide" data-act="w-learn" data-id="${id}">Учить</button><button class="btn-wide" data-act="w-known" data-id="${id}">Уже знаю</button></div>`;
 }
 function renderMore() {
@@ -974,6 +1143,7 @@ function renderMore() {
       <div class="set"><label>Кнопка озвучки</label>${sel('tts', [[true, 'показывать'], [false, 'скрыть']])}</div>
     </div>
     ${lifeXpCard(true)}
+    ${flagsCard()}
     <div class="card"><b>Уровень</b>
       <button class="btn-wide" data-act="go" data-to="placement">Тест уровня</button>
       <button class="btn-wide" data-act="go" data-to="sweep">Пролистать и отметить знакомые</button></div>
@@ -983,6 +1153,24 @@ function renderMore() {
       <button class="btn-wide" data-act="reset" style="color:var(--bad)">Сбросить всё</button></div>
     <div class="card small muted"><b>Источники данных</b><br>Слова и формы — Wiktionary (CC BY-SA, через kaikki.org); предложения — Tatoeba (CC BY 2.0 FR);
       частотность — OpenSubtitles (FrequencyWords, hermitdave). Интервалы повторения — алгоритм FSRS.</div>`;
+}
+
+// ---------- flagged translations ----------
+function flagBtn(id) {
+  const on = S.flags && S.flags[id];
+  return `<button class="flag${on ? ' on' : ''}" data-act="flag" data-id="${id}" title="Плохой перевод">⚑ ${on ? 'отмечено' : 'перевод не тот'}</button>`;
+}
+function flagText() {
+  return Object.keys(S.flags || {}).map(id => W[id]).filter(Boolean).map(w => `${w.w}\t${w.p}\t${w.ru}`).join('\n');
+}
+function flagsCard() {
+  const ids = Object.keys(S.flags || {}).map(Number).filter(id => W[id]);
+  if (!ids.length) return `<div class="card small muted"><b>Плохие переводы</b><br>Увидел кривой перевод — нажми «⚑ перевод не тот» на карточке. Список появится здесь.</div>`;
+  return `<div class="card"><b>Плохие переводы (${ids.length})</b>
+    <ul class="list">${ids.slice(0, 30).map(id => `<li data-act="go" data-to="word/${id}"><span class="w">${esc(W[id].w)}</span><span class="r">${esc(W[id].ru)}</span></li>`).join('')}</ul>
+    <p class="small muted">Пришли список мне в чат — исправлю в базе, и отметки можно будет очистить.</p>
+    <div class="row"><button class="btn-wide" data-act="flags-share">Поделиться</button><button class="btn-wide" data-act="flags-copy">Скопировать</button></div>
+    <button class="btn-wide" data-act="flags-clear">Очистить список</button></div>`;
 }
 
 // ---------- Life XP ----------
@@ -1094,6 +1282,20 @@ const actions = {
   },
   ref: d => { refTab = d.t; render(); },
   'w-learn': d => { const k = 'r' + d.id; if (!S.cards[k] || S.cards[k].known) S.cards[k] = { due: 0, st: 0 }; save(); toast('Добавлено в изучение'); render(); },
+  flag: d => {
+    const id = +d.id; S.flags ||= {};
+    if (S.flags[id]) delete S.flags[id]; else S.flags[id] = Date.now();
+    save(); toast(S.flags[id] ? 'Отмечено: пришли список из «Настроек», я исправлю' : 'Отметка снята');
+    document.querySelectorAll(`[data-act="flag"][data-id="${id}"]`).forEach(b => { b.outerHTML = flagBtn(id); });
+  },
+  'flags-copy': () => {
+    const txt = flagText();
+    const ok = () => toast('Список скопирован');
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(ok, () => prompt('Скопируй список:', txt));
+    else prompt('Скопируй список:', txt);
+  },
+  'flags-share': () => navigator.share ? navigator.share({ title: 'Плохие переводы', text: flagText() }).catch(() => {}) : actions['flags-copy'](),
+  'flags-clear': () => { if (confirm('Очистить список отмеченных переводов?')) { S.flags = {}; save(); render(); } },
   'w-known': d => { S.cards['r' + d.id] = knownCard(Date.now(), 60 + rnd(120)); save(); toast('Отмечено как известное'); render(); },
   lifexp: () => sendLifeXp(),
   export: () => {
@@ -1143,7 +1345,7 @@ document.addEventListener('keydown', e => {
     if ((e.key === ' ' || e.key === 'Enter') && !ws.shown) { e.preventDefault(); ws.shown = true; render(); }
     else if (ws.shown && '1234'.includes(e.key)) gradeWord(+e.key);
   } else if (qs && qs.cur && (r === 'lazy' || r === 'cases')) {
-    if (qs.cur.answered === null && '1234'.includes(e.key) && qs.cur.options && !(qs.typed && qs.cur.t !== 'word' && qs.cur.t !== 'prep')) answerChoice(+e.key - 1);
+    if (qs.cur.answered === null && '1234'.includes(e.key) && qs.cur.options && !isTyped(qs.cur)) answerChoice(+e.key - 1);
     else if (e.key === 'Enter' && qs.cur.answered !== null) { e.preventDefault(); nextQ(); }
     else if (e.key === 'Enter' && qs.cur.t === 'table' && qs.cur.answered === null) { e.preventDefault(); checkTable(); }
   }

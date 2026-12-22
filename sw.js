@@ -1,7 +1,7 @@
 // Offline cache. Bump VERSION when files change so phones pick up the new build.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/fsrs.js', 'js/czech.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-180.png', 'data/words.json', 'data/sentences.json', 'data/cloze.json', 'data/phrases.json', 'data/pairs.json'];
+  'icons/icon-192.png', 'icons/icon-180.png', 'data/words.json', 'data/sentences.json', 'data/cloze.json', 'data/phrases.json', 'data/pairs.json', 'data/valency.json'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

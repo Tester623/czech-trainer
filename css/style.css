@@ -173,3 +173,7 @@ details > div { padding: 0 14px 12px; }
 .result .big { font-size: 46px; font-weight: 800; }
 kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; }
 @media (min-width: 700px) { .flash .word { font-size: 40px; } }
+
+.flag { border: none; background: none; color: var(--muted); font-size: 12px; padding: 4px 6px; margin: 2px auto 0; display: block; }
+.explain .flag, .small .flag { display: inline; margin: 0; }
+.flag.on { color: var(--warn); font-weight: 600; }
