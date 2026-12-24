@@ -443,7 +443,7 @@ function genCloze(focus) {
   return clozeItem(k);
 }
 function clozeItem(k) {
-  qs.recent.add('c' + k);
+  qs?.recent.add('c' + k);
   const cl = CLOZE[k];
   const [sent, ru] = SENT[cl.s];
   const ans = sent.slice(cl.a, cl.b);
@@ -525,7 +525,7 @@ function genGov(focus) {
 }
 function govItem(k, mode) {
   const v = VAL[k], [head, gov, ru, before, after, opts] = v, key = valKey(v);
-  qs.recent.add('v' + key);
+  qs?.recent.add('v' + key);
   const c = govCase(gov);
   const base = { t: 'gov', key, head, gov, ru, before, after, full: before + opts[0] + after, cases: c ? [c] : [], spec: { t: 'gov', id: 'g|' + key, key, m: mode } };
   if (mode === 'which') {
@@ -653,7 +653,7 @@ function noteErr(q, ok) {
   if (!sp) return;
   const now = Date.now(), e = S.errs[sp.id];
   if (!ok) {
-    S.errs[sp.id] = { s: sp, b: 0, due: now + ERR_STEPS[0], n: (e ? e.n : 0) + 1 };
+    S.errs[sp.id] = { s: sp, b: 0, due: now + ERR_STEPS[0], n: (e ? e.n : 0) + 1, my: q.timeout ? '(не успел)' : q.userAns, at: now };
     q.errNew = !e;
     if (qs && qs.mode === 'errs' && !qs.again.has(sp.id)) { qs.again.add(sp.id); qs.queue.push(sp.id); qs.len++; }
     return;
@@ -680,6 +680,87 @@ function errLater(e) {
   if (ms < 20 * 3600e3) return `через ${Math.round(ms / 3600e3)} ч`;
   return `через ${ivlLabel(Math.round(ms / DAY))}`;
 }
+// ---------- export of mistakes for a review by an AI tutor ----------
+const AI_ASK = 'Я готовлюсь к экзамену по чешскому в университет (уровень B2, родной язык русский). Ниже мои ошибки из тренажёра. ' +
+  'Для каждой коротко объясни правило и почему мой ответ неверный, дай 2–3 похожих примера с переводом. ' +
+  'В конце напиши, какие темы мне повторить в первую очередь.';
+function describeQ(q) {
+  const cs = c => `${c}. pád (${cz.CASES[c].cz})`;
+  if (q.t === 'word') { const w = W[q.id]; return q.dir === 'cs' ? `Перевод слова: ${w.w} (${posLabel(w)}). Правильно: ${w.ru}` : `Слово по-чешски: «${w.ru}». Правильно: ${w.w}`; }
+  if (q.t === 'cloze') {
+    const cl = CLOZE[q.k], w = W[q.w];
+    return `Форма слова в предложении: «${q.sent.slice(0, cl.a)}___${q.sent.slice(cl.b)}» (${w.w} — ${w.ru}). Правильно: ${q.ans} — ${q.cases.map(cs).join(' или ')}${q.prep ? `, после «${q.prep}»` : ''}.${q.ru ? ` Перевод: ${q.ru}` : ''}`;
+  }
+  if (q.t === 'gov') return `Управление: ${q.head} (${q.ru}). «${q.before}___${q.after}». Правильно: ${q.mode === 'which' ? govLabel(q.gov) : q.ans} — ${q.head} ${govLabel(q.gov)}. Пример: ${q.full}`;
+  if (q.t === 'verb') {
+    const title = { conj: 'спряжение', past: 'прошедшее время', asp: 'видовая пара', fut: 'будущее время' }[q.kind];
+    return `Глагол, ${title}: ${q.prompt} (${q.hint}). Правильно: ${q.ans}. ${q.note}`;
+  }
+  if (q.t === 'prep') return `Падеж после предлога: ${q.p} + ?${q.ctx ? ` (${q.ctx})` : ''}. Правильно: ${cs(q.cases[0])}`;
+  if (q.t === 'cons') return `Словосочетание: ${q.p} + ${W[q.adj].w} ${W[q.noun].w}${q.num === 'p' ? ', мн. ч.' : ''} (${q.ruHint}; ${q.hint}). Правильно: ${q.ans}`;
+  if (q.t === 'table') {
+    const w = W[q.w], cells = (q.spec?.hide || q.hide);
+    return `Склонение: ${w.w} (${w.ru}, ${cz.GENDER[w.g] || ''}, vzor ${w.v}). Правильно: ` + cells.map(i => `${(i % 7) + 1}. ${i < 7 ? 'ед.' : 'мн.'} ${w.f[i]}`).join(', ');
+  }
+  return '';
+}
+function errLine(n, text, my, times) {
+  return `${n}. ${text}` + (my ? `\n   Мой ответ: ${my}` : '') + (times > 1 ? `\n   Ошибался: ${times} раз(а)` : '');
+}
+// all saved mistakes (or only those due), newest first
+function errsText(onlyDue) {
+  const now = Date.now();
+  const list = Object.values(S.errs).filter(e => !onlyDue || e.due <= now).sort((a, b) => (b.at || 0) - (a.at || 0));
+  const lines = [];
+  for (const e of list) {
+    const q = errItem(e.s);
+    if (q) lines.push(errLine(lines.length + 1, describeQ(q), e.my, e.n));
+  }
+  return lines.length ? `${AI_ASK}\n\n${lines.join('\n\n')}` : '';
+}
+function sessionErrsText() {
+  const lines = qs.log.filter(x => !x.ok).map((x, i) => errLine(i + 1, describeQ(x.q), x.q.timeout ? '(не успел)' : x.q.userAns, 1));
+  return lines.length ? `${AI_ASK}\n\n${lines.join('\n\n')}` : '';
+}
+function copyText(txt, okMsg = 'Скопировано — вставь в чат с ИИ') {
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, txt.length);
+    let ok = false; try { ok = document.execCommand('copy'); } catch { /* no clipboard */ }
+    ta.remove();
+    toast(ok ? okMsg : 'Не получилось скопировать — используй «Поделиться»');
+  };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(() => toast(okMsg), fallback);
+  else fallback();
+}
+function shareText(txt, title) {
+  if (navigator.share) return navigator.share({ title, text: txt }).catch(() => {});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+  a.download = `ошибки-чешский-${dayKey()}.txt`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function renderErrList() {
+  const now = Date.now();
+  const list = Object.values(S.errs).sort((a, b) => (b.at || 0) - (a.at || 0));
+  const due = list.filter(e => e.due <= now).length;
+  let h = `<div class="sess-top"><button class="icon-btn" data-act="back">‹ Назад</button></div><h1>Ошибки</h1>`;
+  if (!list.length) { view().innerHTML = h + '<p class="muted">Ошибок пока нет. Они появятся, когда ошибёшься в заданиях или игре.</p>'; return; }
+  h += `<p class="small muted">Всего ${list.length}, пора повторить ${due}. Выгрузка — это текст с просьбой к ИИ: вставь его в чат, и он разберёт каждую ошибку.</p>
+    <div class="row"><button class="btn-primary btn-wide" data-act="errs-copy">📋 Скопировать все</button><button class="btn-wide" data-act="errs-share">Поделиться</button></div>
+    ${due && due < list.length ? `<button class="btn-wide" data-act="errs-copy" data-due="1">Скопировать только те, что пора повторить (${due})</button>` : ''}
+    <button class="btn-wide" data-act="errs-start">Повторить сейчас</button>
+    <ul class="list errlist">`;
+  for (const e of list.slice(0, 200)) {
+    const q = errItem(e.s);
+    if (!q) continue;
+    h += `<li><div><div>${esc(describeQ(q))}</div>${e.my ? `<div class="small bad-ans">мой ответ: ${esc(e.my)}</div>` : ''}
+      <div class="small muted">шаг ${e.b + 1} из ${ERR_STEPS.length} · повтор ${errLater(e)}${e.n > 1 ? ` · ошибался ${e.n} раз(а)` : ''}</div></div></li>`;
+  }
+  view().innerHTML = h + '</ul>';
+}
+
 function migrateMisses() {
   // older versions kept sentence and government misses apart
   for (const m of S.caseMiss || []) if (CLOZE[m.k]) {
@@ -899,6 +980,7 @@ function answerChoice(i) {
   const q = qs.cur;
   if (!q || q.answered !== null) return;
   q.answered = i;
+  q.userAns = q.options[i];
   const ok = i === q.correct;
   record(q, ok);
   if (qs.game) return gameAnswer(q, ok);
@@ -913,7 +995,7 @@ function answerTyped() {
   if (!val) return;
   const ok = q.accept.has(val);
   q.answered = ok ? q.correct : -1;
-  q.typed = val;
+  q.typed = val; q.userAns = val;
   q.near = !ok && [...q.accept].some(a => cz.stripDiacritics(a) === cz.stripDiacritics(val));
   record(q, ok);
   render();
@@ -935,6 +1017,7 @@ function checkTable() {
   q.answered = 1;
   qs.n += q.hide.length; qs.ok += good;
   const missed = q.hide.filter(i => !q.res[i].ok);
+  q.userAns = missed.map(i => `${(i % 7) + 1}. ${i < 7 ? 'ед.' : 'мн.'}: ${q.res[i].v || '—'}`).join(', ');
   if (missed.length) q.spec = { ...q.spec, hide: missed };
   noteErr(q, !missed.length);
   qs.log.push({ q, ok: !missed.length });
@@ -1097,6 +1180,7 @@ function renderQuizDone() {
     }).join('') + '</ul>';
   }
   const added = qs.log.filter(x => !x.ok && x.q.spec).length;
+  if (qs.log.some(x => !x.ok)) h += `<div class="row"><button class="btn-wide" data-act="round-copy">📋 Скопировать ошибки для разбора</button><button class="btn-wide" data-act="round-share">Поделиться</button></div>`;
   if (qs.mode === 'errs') {
     const due = errDue(), total = errTotal();
     h += `<p class="small muted">${due ? `К повтору ещё ${due}.` : total ? `Всё, что было пора, повторено. Остальные ${total} вернутся по графику.` : 'Список ошибок пуст.'}</p>`;
@@ -1286,6 +1370,7 @@ function renderCases() {
       <button class="${S.settings.caseMode === 'choice' ? 'on' : ''}" data-act="cmode" data-m="choice">выбором</button>
       <button class="${S.settings.caseMode === 'type' ? 'on' : ''}" data-act="cmode" data-m="type">ввод</button></div>`;
   const mode = (m, c, ico, title, sub, wide) => tile({ act: 'cases-start', m, c, ico, title, sub, wide });
+  if (errTotal()) h += `<button class="linkish" data-act="go" data-to="errlist">Список ошибок · выгрузка для разбора ИИ ›</button>`;
   h += `<div class="tiles">${errCard(true)}
     ${mode('mix', C.cases, '🎲', 'Микс', 'всё вперемешку', true)}
     ${mode('gov', C.gov, 'Ⓡ', 'Управление', `zabývat se + 7… · ${VAL.length}`)}
@@ -1473,6 +1558,7 @@ function render() {
     case 'placement': return renderPlacement();
     case 'sweep': return renderSweep();
     case 'more': return renderMore();
+    case 'errlist': return renderErrList();
     default: return renderHome();
   }
 }
@@ -1506,6 +1592,10 @@ const actions = {
   quit: () => { const k = qs.kind; clearInterval(gameTick); qs = null; k === 'lazy' ? go('home') : render(); },
   'game-start': d => { startQuiz('game', { game: d.g }); },
   again: () => { const { kind, mode, focus, len, typed } = qs; startQuiz(kind, { mode, focus, len: mode === 'errs' ? 20 : len, typed }); },
+  'errs-copy': d => { const t = errsText(!!d.due); t ? copyText(t) : toast('Ошибок нет'); },
+  'errs-share': () => { const t = errsText(false); t ? shareText(t, 'Мои ошибки в чешском') : toast('Ошибок нет'); },
+  'round-copy': () => copyText(sessionErrsText()),
+  'round-share': () => shareText(sessionErrsText(), 'Мои ошибки в чешском'),
   'errs-start': () => { go('cases'); startQuiz('cases', { mode: 'errs', len: 20, typed: S.settings.caseMode === 'type' }); render(); },
   'lazy-start': d => { S.settings.lazyLen = +d.n; save(); startQuiz('lazy', { len: +d.n }); },
   'cases-start': d => startQuiz('cases', { mode: d.m, focus: casesFocus, len: d.m === 'table' ? 6 : 20, typed: S.settings.caseMode === 'type' }),

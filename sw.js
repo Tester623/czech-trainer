@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when files change so phones pick up the new build.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/fsrs.js', 'js/czech.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-180.png', 'data/words.json', 'data/sentences.json', 'data/cloze.json', 'data/phrases.json', 'data/pairs.json', 'data/valency.json'];
 
