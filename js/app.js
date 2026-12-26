@@ -687,6 +687,7 @@ function errLater(e) {
 }
 // ---------- export of mistakes for a review by an AI tutor ----------
 const AI_ASK = 'Я готовлюсь к экзамену по чешскому в университет (уровень B2, родной язык русский). Ниже мои ошибки из тренажёра. ' +
+  'Все они засчитаны как неверные; «Правильно» — ключ тренажёра, «Мой ответ» — что я выбрал или написал. Если считаешь, что ключ неверный, так и скажи. ' +
   'Для каждой коротко объясни правило и почему мой ответ неверный, дай 2–3 похожих примера с переводом. ' +
   'В конце напиши, какие темы мне повторить в первую очередь.';
 function describeQ(q) {
@@ -713,7 +714,7 @@ function describeQ(q) {
   return '';
 }
 function errLine(n, text, my, times) {
-  return `${n}. ${text}` + (my ? `\n   Мой ответ: ${my}` : '') + (times > 1 ? `\n   Ошибался: ${times} раз(а)` : '');
+  return `${n}. ${text}` + (my ? `\n   Мой ответ: ${myText(my)}` : '') + (times > 1 ? `\n   Ошибался: ${times} раз(а)` : '');
 }
 // all saved mistakes (or only those due), newest first
 function errsText(onlyDue) {
@@ -932,6 +933,14 @@ function tfParts(q) {      // text before, the form shown, text after
   return ['', q.shown, ''];
 }
 const tfText = q => tfParts(q).join('');
+// the answer in the true/false game, said so that an AI tutor cannot misread it
+const tfMine = (wasRight, shown) => wasRight
+  ? `в задании «верно или ошибка» мне показали правильный вариант «${shown}», а я решил, что там ошибка`
+  : `в задании «верно или ошибка» мне показали НЕВЕРНЫЙ вариант «${shown}», а я решил, что так правильно`;
+function myText(my) {     // older saved answers from the true/false game
+  const m = /^(Верно|Ошибка) \(было написано: (.*)\)$/.exec(my || '');
+  return m ? tfMine(m[1] === 'Ошибка', m[2]) : my;
+}
 // build the Czech sentence from tiles; one extra tile is a wrong form of the key word
 let buildCache = null;
 function buildPool() {
@@ -1205,7 +1214,7 @@ function answerChoice(i) {
   const q = qs.cur;
   if (!q || q.answered !== null) return;
   q.answered = i;
-  q.userAns = q.t === 'tf' ? `${q.options[i]} (было написано: ${q.shown})` : q.t === 'fix' ? `тапнул «${q.options[i]}»` : q.options[i];
+  q.userAns = q.t === 'tf' ? tfMine(q.correct === 0, q.shown) : q.t === 'fix' ? `в задании «найди ошибку» указал на «${q.options[i]}», а ошибка была в «${q.bad}»` : q.options[i];
   const ok = i === q.correct;
   record(q, ok);
   if (qs.game) return gameAnswer(q, ok);
