@@ -418,6 +418,8 @@ function clozeOptions(cl, ans) {
   let exclude = new Set([low]);
   if (w.p === 'noun' && w.f) {
     exclude = nounAltSet(w, ans);
+    // never offer the same case in the other number (do práce / do prací): both would be grammatical
+    for (const c of cl.c) for (const i of [c - 1, c + 6]) (w.f[i] || '').split('/').filter(Boolean).forEach(x => exclude.add(x));
     const sg = w.f.slice(0, 7).flatMap(x => x.split('/')), pl = w.f.slice(7).flatMap(x => x.split('/'));
     if (cl.n === 's') { first = sg; rest = pl; } else if (cl.n === 'p') { first = pl; rest = sg; } else first = sg.concat(pl);
   } else if (w.p === 'adj' && w.a) {
@@ -463,22 +465,32 @@ function prepItem(p, c, ctx) {
   const wrong = shuffle([2, 3, 4, 6, 7].filter(x => x !== c)).map(label);
   return choiceItem({ t: 'prep', p, ctx, cases: [c], spec: { t: 'prep', id: `p|${p}|${c}`, p, c, ctx } }, label(c), wrong);
 }
+// real phrases seen in sentences: preposition + adjective + noun (v hlavním městě, na celý den) — never invented combinations
+// phrases that are real but wrong for this drill: no plural (zdraví), a set name (Štědrý den), an odd sense
+const CONS_BAD = new Set(['poslední|doba|s7', 'horký|počasí|na6', 'hustý|mlha|pro4', 'štědrý|den|*']);
+const NO_PL = new Set(['zdraví', 'počasí', 'štěstí', 'mládí', 'dětství', 'zboží']);
+const consOk = (x, tag) => !CONS_BAD.has(`${W[x[0]].w}|${W[x[1]].w}|${tag}`) && !CONS_BAD.has(`${W[x[0]].w}|${W[x[1]].w}|*`);
+const consFit = it => (qs.pools ||= {})['cons' + it.p + it.c] ||= pairPool().filter(x => consOk(x, it.p + it.c) && (x[3] || '').split(' ').some(t => t.startsWith(it.p + it.c) && t.length === (it.p + it.c).length + 1));
 function genCons(focus) {
-  let list = cz.CONSTRUCT;
+  let list = cz.CONSTRUCT.filter(it => consFit(it).length >= 3);
   if (focus) list = list.filter(x => x.c === focus);
-  if (!list.length) list = cz.CONSTRUCT;
+  if (!list.length) return genCloze(focus);
   const it = weighted(list, caseWeights(list.map(x => x.c)));
+  const fit = consFit(it);
   for (let t = 0; t < 30; t++) {
-    // real combinations seen in sentences (nový dům)
-    const [aId, nId] = pick(pairPool());
-    const item = consItem(it, W[aId], W[nId], it.pl ? 'p' : (Math.random() < 0.25 ? 'p' : 's'));
+    const x = pick(fit);
+    const nums = x[3].split(' ').filter(t => t.startsWith(it.p + it.c)).map(t => t.slice(-1)).filter(n => n === 's' || !NO_PL.has(W[x[1]].w));
+    if (!nums.length) continue;
+    const num = pick(nums.includes('p') && it.pl ? ['p'] : nums);
+    if (it.pl && num !== 'p') continue;
+    const item = consItem(it, W[x[0]], W[x[1]], num);
     if (item) return item;
   }
   return genCloze(focus);
 }
 function consItem(it, adj, noun, num) {
   {
-    const gk = cz.genderKey(noun.g);
+    const gk = noun.w === 'dítě' && num === 'p' ? 'F' : cz.genderKey(noun.g);   // děti: malé děti
     const make = (c, variant) => {
       const a = cz.adjForm(adj, c, num, gk);
       const cell = noun.f[(c - 1) + (num === 'p' ? 7 : 0)] || '';
@@ -533,7 +545,8 @@ function govItem(k, mode) {
   const base = { t: 'gov', key, head, gov, ru, before, after, full: before + opts[0] + after, cases: c ? [c] : [], spec: { t: 'gov', id: 'g|' + key, key, m: mode } };
   if (mode === 'which') {
     // "which case does it take?" — distractors share the preposition or the case
-    const own = new Set(VAL.filter(x => x[0] === head).map(x => govClean(x[1])));
+    const ALSO = { 'zapomenout': ['+4'], 'dohodnout se': ['o +6'], 'hrát': ['na +6'], 'strach': ['o +4', 'před +7'], 'chopit se': ['+4'] };
+    const own = new Set([...VAL.filter(x => x[0] === head).map(x => govClean(x[1])), ...(ALSO[head] || [])]);
     const parts = g => (govClean(g).match(/^(?:(\S+) )?\+(\d)$/) || []).slice(1);
     const [p0, c0] = parts(gov);
     const score = g => { const [p, cc] = parts(g); return (p === p0 ? 2 : 0) + (cc === c0 ? 1 : 0) + Math.random(); };
@@ -548,11 +561,16 @@ function govItem(k, mode) {
 // ---------- verbs: aspect pairs, present by person, past, future ----------
 const PERS = ['já', 'ty', 'on / ona', 'my', 'vy', 'oni'];
 const BUDU = ['budu', 'budeš', 'bude', 'budeme', 'budete', 'budou'];
+// verbs of motion (one direction) make the future with po-/pů-: půjdu, pojedu, poletím — never "budu jít"
+const MOTION_PO = new Set(['jít', 'jet', 'letět', 'běžet', 'nést', 'vést', 'vézt', 'lézt', 'hnát', 'plout', 'téct', 'kvést', 'růst']);
+const poFut = (w, i) => personForms(w, i).map(f => (w.w === 'jít' ? 'pů' : 'po') + f);
 const firstRu = w => w.ru.split(/[;,(]/)[0].trim();
+const lemmaRf = w => w.rf ? `${w.w} ${w.rf}` : w.w;     // zeptat se, všimnout si
+const withRf = (w, x) => w.rf && x ? `${x} ${w.rf}` : x;
 function verbPool() {
   const cache = qs.pools ||= {};
   if (cache.verbs) return cache.verbs;
-  const impersonal = new Set(['dařit', 'záležet', 'pršet', 'sněžit', 'stýskat', 'mrzet', 'zachtít', 'ulevit', 'zbýt', 'zbývat', 'chybět', 'jednat']);
+  const impersonal = new Set(['dít', 'stávat', 'podařit', 'týkat', 'zdát', 'dařit', 'záležet', 'pršet', 'sněžit', 'stýskat', 'mrzet', 'zachtít', 'ulevit', 'zbýt', 'zbývat', 'chybět', 'jednat']);
   let pool = verbIds.filter(id => !impersonal.has(W[id].w) && (familiar(id) || rankPos[id] < 1500));
   if (pool.length < 60) pool = verbIds.filter(id => !impersonal.has(W[id].w) && rankPos[id] < 2500);
   return cache.verbs = pool;
@@ -569,8 +587,9 @@ function personForms(w, i) {
 }
 function pastForms(w) {
   const m = w.f[6].split('/')[0];
-  const stem = m.endsWith('šel') ? m.slice(0, -2) + 'l' : m;    // šel → šla, šli
-  return [['on', m], ['ona', stem + 'a'], ['já (муж.)', m + ' jsem'], ['ty (муж.)', m + ' jsi'], ['my', stem + 'i jsme'], ['oni', stem + 'i']];
+  const stem = w.w.endsWith('jít') && m.endsWith('šel') ? m.slice(0, -2) + 'l' : m;    // šel → šla, šli (but slyšel → slyšela)
+  const r = w.rf ? ' ' + w.rf : '';
+  return [['on', m + r], ['ona', stem + 'a' + r], ['já (муж.)', m + ' jsem' + r], ['ty (муж.)', w.rf ? `${m} ${w.rf}s` : m + ' jsi'], ['my', stem + 'i jsme' + r], ['oni', stem + 'i' + r]];
 }
 function verbItem(w, kind, fixed) {
   const asp = w.asp === 'pf' ? 'сов.' : w.asp === 'impf' ? 'несов.' : '';
@@ -586,16 +605,19 @@ function verbItem(w, kind, fixed) {
   };
   if (kind === 'conj') {
     i = fixed ?? rnd(6);
-    const acc = personForms(w, i);
-    const others = [0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => w.f[j].split('/')[0]);
+    const acc = personForms(w, i).map(x => withRf(w, x));
+    const others = [0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => withRf(w, w.f[j].split('/')[0]));
     const note = w.asp === 'pf' ? 'у совершенного вида эта форма — будущее время' : 'настоящее время';
-    return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · ${asp} · ${w.asp === 'pf' ? 'будущее' : 'настоящее'}`, acc, [...others, w.f[7]], note);
+    return done(`${PERS[i]} + ${lemmaRf(w)}`, `${firstRu(w)} · ${asp} · ${w.asp === 'pf' ? 'будущее' : 'настоящее'}`, acc, [...others, w.f[7]], note);
   }
   if (kind === 'past') {
     const forms = pastForms(w);
     i = fixed ?? rnd(forms.length);
     const wrong = forms.filter((_, j) => j !== i).map(x => x[1]);
-    return done(`${forms[i][0]} + ${w.w}`, `${firstRu(w)} · прошедшее время`, [forms[i][1]], shuffle(wrong).concat(w.f[2]), 'прошедшее: -l/-la/-li + jsem, jsi, jsme, jste (в 3-м лице без связки)');
+    const acc = [forms[i][1]];
+    if (w.rf && i === 3) acc.push(`${w.f[6].split('/')[0]} jsi ${w.rf}`);    // zeptal ses = zeptal jsi se
+    return done(`${forms[i][0]} + ${lemmaRf(w)}`, `${firstRu(w)} · прошедшее время`, acc, shuffle(wrong).concat(withRf(w, w.f[2])),
+      'прошедшее: -l/-la/-li + jsem, jsi, jsme, jste (в 3-м лице без связки)' + (w.rf ? `; ${w.rf} стоит после связки: ${w.f[6].split('/')[0]} jsem ${w.rf}, ty: ${w.f[6].split('/')[0]} ${w.rf}s` : ''));
   }
   if (kind === 'asp') {
     if (w.asp !== 'pf' && w.asp !== 'impf') return null;
@@ -609,21 +631,28 @@ function verbItem(w, kind, fixed) {
     const similar = shuffle(near.filter(x => x.w.endsWith(tail) || (w.w.length > 4 && x.w.endsWith(w.w.slice(-5))))).map(x => x.w);
     const close = shuffle(near.filter(x => Math.abs(rankPos[x.id] - rankPos[w.id]) < 400)).map(x => x.w);
     const other = want === 'pf' ? 'совершенный' : 'несовершенный';
-    return done(`${w.w} → ?`, `${firstRu(w)} · ${asp} вид → ${other}`, pair.map(x => x.w), [...similar.slice(0, 2), ...close],
+    return done(`${lemmaRf(w)} → ?`, `${firstRu(w)} · ${asp} вид → ${other}`, pair.map(x => x.w), [...similar.slice(0, 2), ...close],
       `пара: ${w.w} (${asp}) — ${pair.map(x => x.w).join(', ')}`);
   }
   if (kind === 'fut') {
     i = fixed ?? rnd(6);
+    if (MOTION_PO.has(w.w)) return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · будущее время`, poFut(w, i),
+      [`${BUDU[i]} ${w.w}`, w.f[i].split('/')[0], ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => poFut(w, j)[0])],
+      `глагол движения: будущее = ${w.w === 'jít' ? 'pů' : 'po'}- + настоящее (${poFut(w, 0)[0]}, ${poFut(w, 1)[0]}…); «${BUDU[i]} ${w.w}» — ошибка`);
+    if (w.w === 'být') return done(`${PERS[i]} + být`, 'быть · будущее время', [BUDU[i]],
+      [`${BUDU[i]} být`, w.f[i].split('/')[0], ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => BUDU[j])],
+      'у být будущее — сами формы budu, budeš, bude, budeme, budete, budou; «budu být» — ошибка');
     if (w.asp === 'pf') {
-      return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · будущее время (сов. вид)`, personForms(w, i),
-        [`${BUDU[i]} ${w.w}`, w.f[6].split('/')[0], ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => w.f[j].split('/')[0])],
+      return done(`${PERS[i]} + ${lemmaRf(w)}`, `${firstRu(w)} · будущее время (сов. вид)`, personForms(w, i).map(x => withRf(w, x)),
+        [w.rf ? `${BUDU[i]} ${w.rf} ${w.w}` : `${BUDU[i]} ${w.w}`, withRf(w, w.f[6].split('/')[0]), ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => withRf(w, w.f[j].split('/')[0]))],
         'совершенный вид: будущее = формы «настоящего» (udělám). «budu udělat» — ошибка');
     }
     if (w.asp !== 'impf') return null;
     const pf = (w.pair || []).map(x => byWord.get(x)).find(x => x && x.p === 'verb');
-    const wrong = [w.f[i].split('/')[0], ...(pf ? [`${BUDU[i]} ${pf.w}`] : []), ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(j => `${BUDU[j]} ${w.w}`)];
-    return done(`${PERS[i]} + ${w.w}`, `${firstRu(w)} · будущее время (несов. вид)`, [`${BUDU[i]} ${w.w}`], wrong.slice(0, 2).concat(shuffle(wrong.slice(2))),
-      'несовершенный вид: будущее = budu, budeš… + инфинитив');
+    const fut = j => w.rf ? `${BUDU[j]} ${w.rf} ${w.w}` : `${BUDU[j]} ${w.w}`;      // budu se ptát
+    const wrong = [withRf(w, w.f[i].split('/')[0]), ...(pf ? [w.rf ? `${BUDU[i]} ${w.rf} ${pf.w}` : `${BUDU[i]} ${pf.w}`] : []), ...(w.rf ? [`${BUDU[i]} ${w.w} ${w.rf}`] : []), ...[0, 1, 2, 3, 4, 5].filter(j => j !== i).map(fut)];
+    return done(`${PERS[i]} + ${lemmaRf(w)}`, `${firstRu(w)} · будущее время (несов. вид)`, [fut(i)], wrong.slice(0, 2).concat(shuffle(wrong.slice(2))),
+      'несовершенный вид: будущее = budu, budeš… + инфинитив' + (w.rf ? `; ${w.rf} стоит сразу после budu: ${fut(0)}` : ''));
   }
   return null;
 }
@@ -1115,7 +1144,7 @@ function clozePool(c) {
 function pairPool() {
   const cache = qs.pools ||= {};
   if (cache.pairs) return cache.pairs;
-  const ok = id => familiar(id) || rankPos[id] < 2500;
+  const ok = id => familiar(id) || rankPos[id] < 4000;
   const odd = new Set(['spojený stát']);   // set phrases that live only in the plural
   let pool = PAIRS.filter(([a, n, c]) => ok(a) && ok(n) && (c >= 2 || (familiar(a) && familiar(n))) && !odd.has(W[a].w + ' ' + W[n].w));
   if (pool.length < 50) pool = PAIRS.filter(([, , c]) => c >= 2);
@@ -1303,7 +1332,8 @@ function reasonHtml(r, c) {
       (m.many ? `<div class="small muted">у «${esc(a)}» несколько падежей: ${esc(m.many)}</div>` : '');
   }
   if (k === 'gov') { const n = valNote(a, b); return `так управляет <b>${esc(a)} ${esc(govLabel(b))}</b>${n ? `<div class="small muted">${esc(n)}</div>` : ''}`; }
-  if (k === 'qty') return `после <b>${esc(a)}</b> (сколько?) существительное всегда во 2. pád: kolik času, pět studentů, hodně práce`;
+  if (k === 'qty') return `после <b>${esc(a)}</b> (количество или часть: сколько? чего?) существительное во 2. pád: kolik času, pět studentů, většina lidí`;
+  if (k === 'time') return 'как долго? когда? → 4. pád без предлога: čekal jsem hodinu, celý den, každou sobotu';
   if (k === 'attr') return `«чего?» — слово зависит от существительного <b>${esc(a)}</b> → 2. pád, как по-русски: výsledky výzkumu — результаты исследования`;
   if (k === 'agent') return `пассив: <b>${esc(a)}</b> кем? чем? → 7. pád — тот, кто делает действие (как по-русски: привлекаются светом)`;
   if (k === 'be') return `<b>${esc(a)}</b> + кем? чем? → 7. pád: být učitelem — быть учителем, stát se lékařem — стать врачом`;
@@ -1328,19 +1358,21 @@ function stemNotes(lw, low) {
 function endingHtml(w, c, num, ans) {
   if (w.p === 'noun' && w.f) {
     const low = ans.toLowerCase(), lw = w.w.toLowerCase();
-    const slots = (num || 's').split('').map(n => (c - 1) + (n === 'p' ? 7 : 0));
+    const slots = (num || 's').split('').sort().reverse().map(n => (c - 1) + (n === 'p' ? 7 : 0));
     const idx = slots.find(i => (w.f[i] || '').split('/').includes(low)) ?? slots[0];
     const nr = numRu(idx < 7 ? 's' : 'p');
     const model = w.v && byWordPos.get(w.v + '|noun');
     const g = cz.GENDER[w.g] || '';
     const notes = stemNotes(lw, low);
     const tail = () => notes.length ? `<div class="small muted">${esc(notes.join('; '))}</div>` : '';
+    if (w.v === 'mladý') return `<b>${esc(w.w)}</b> — ${esc(g)}, склоняется как прилагательное (${w.w.endsWith('á') ? 'mladá → mladou, mladé' : 'mladý → mladého, mladému'}): ${c}. п. ${nr} → <b>${esc(ans)}</b>`;
+    if (prefixLen(low.replace(/ů/g, 'o'), lw.replace(/ů/g, 'o')) < 2) return `<b>${esc(w.w)}</b> — ${esc(g)}: ${c}. п. ${nr} → <b>${esc(ans)}</b> — особая форма (${esc(w.w)} → ${esc(ans)}), её надо запомнить`;
     if (model && model.f && model.w !== w.w) {
       const mw = model.w.toLowerCase();
       const vs = (model.f[idx] || '').split('/').filter(Boolean);
-      const ew = low.slice(prefixLen(low, lw)), last = x => x.slice(-1).replace('ě', 'e');
+      const ew = low.slice(prefixLen(low, lw)), last = (x, y) => [x, y].map(z => z.slice(-Math.min(2, x.length, y.length)).replace('ě', 'e'));
       const zero = v => v.length < mw.length && v.slice(prefixLen(v, mw)) === '';   // žena → žen
-      const hit = vs.find(v => { const em = v.slice(prefixLen(v, mw)); return em === '' && ew === '' || em && ew && last(em) === last(ew) ||
+      const hit = vs.find(v => { const em = v.slice(prefixLen(v, mw)); return em === '' && ew === '' || em && ew && last(em, ew)[0] === last(em, ew)[1] ||
         zero(v) && /[^aeiouyáéíóúůýě]$/.test(low); });
       if (hit && zero(hit) && ew.startsWith('e') && low.length >= lw.length) notes.push(`без окончания, и для удобства вставляется e: ${lw} → ${low}`);
       const many = vs.length > 1 ? ` (у ${esc(w.v)} здесь варианты: ${esc(vs.join(' / '))})` : '';
@@ -1391,12 +1423,14 @@ function mineHtml(q) {
 function verbWhyHtml(q) {
   const w = W[q.id];
   if (q.kind === 'conj') {
-    const row = [0, 1, 2, 3, 4, 5].map(i => `${PERS[i].split(' ')[0]} <b>${esc(personForms(w, i).slice(-1)[0])}</b>`).join(', ');
-    return `${esc(w.w)}: ${row}${w.asp === 'pf' ? '<div class="small muted">совершенный вид: эти формы значат будущее (napíšu — напишу)</div>' : ''}`;
+    const row = [0, 1, 2, 3, 4, 5].map(i => `${PERS[i].split(' ')[0]} <b>${esc(withRf(w, personForms(w, i).slice(-1)[0]))}</b>`).join(', ');
+    return `${esc(lemmaRf(w))}: ${row}${w.asp === 'pf' ? '<div class="small muted">совершенный вид: эти формы значат будущее (napíšu — напишу)</div>' : ''}`;
   }
   if (q.kind === 'past') {
-    const f = Object.fromEntries(pastForms(w));
-    return `on <b>${esc(f.on)}</b>, ona <b>${esc(f.ona)}</b>, oni <b>${esc(f.oni)}</b> · ${esc(f.on)} <b>jsem</b> (я), ${esc(f.on)} <b>jsi</b> (ты), ${esc(f.oni)} <b>jsme</b> (мы), ${esc(f.oni)} <b>jste</b> (вы)` +
+    const f = Object.fromEntries(pastForms(w)), r = w.rf ? ' ' + w.rf : '';
+    const m = w.f[6].split('/')[0], pl = f.oni.slice(0, f.oni.length - r.length);
+    return `on <b>${esc(f.on)}</b>, ona <b>${esc(f.ona)}</b>, oni <b>${esc(f.oni)}</b> · ${esc(m)} <b>jsem</b>${r} (я), ${w.rf ? `${esc(m)} <b>${w.rf}s</b>` : `${esc(m)} <b>jsi</b>`} (ты), ${esc(pl)} <b>jsme</b>${r} (мы), ${esc(pl)} <b>jste</b>${r} (вы)` +
+      (w.rf ? `<div class="small muted">${w.rf} — второе слово в предложении, сразу после jsem/jsi: zeptal jsem se; jsi + ${w.rf} = ${w.rf}s</div>` : '') +
       '<div class="small muted">прошедшее = форма на -l + jsem/jsi/jsme/jste; в 3-м лице (on, ona, oni) связки нет: psal jsem, но on psal</div>';
   }
   if (q.kind === 'asp') {
@@ -1406,9 +1440,11 @@ function verbWhyHtml(q) {
     return `<b>${esc(impf.w)}</b> — ${esc(firstRu(impf))} (несов.: процесс, повторение) ↔ <b>${esc(pf.w)}</b> — ${esc(firstRu(pf))} (сов.: результат, один раз)`;
   }
   if (q.kind === 'fut') {
+    if (MOTION_PO.has(w.w)) return `<b>${esc(w.w)}</b> — глагол движения: будущее = <b>${w.w === 'jít' ? 'pů' : 'po'}-</b> + настоящее: ${[0, 1, 2, 3, 4, 5].map(i => `${PERS[i].split(' ')[0]} <b>${esc(poFut(w, i)[0])}</b>`).join(', ')}. «budu ${esc(w.w)}» — ошибка`;
+    if (w.w === 'být') return 'у <b>být</b> будущее — это сами формы <b>budu, budeš, bude, budeme, budete, budou</b> (budu doma — буду дома). «budu být» — ошибка';
     return w.asp === 'pf'
-      ? `<b>${esc(w.w)}</b> — совершенный вид: будущее = формы «настоящего»: <b>${esc(q.ans)}</b>. «budu ${esc(w.w)}» — ошибка`
-      : `<b>${esc(w.w)}</b> — несовершенный вид: будущее = budu, budeš, bude… + инфинитив → <b>${esc(q.ans)}</b>`;
+      ? `<b>${esc(lemmaRf(w))}</b> — совершенный вид: будущее = формы «настоящего»: <b>${esc(q.ans)}</b>. «budu ${esc(w.w)}» — ошибка`
+      : `<b>${esc(lemmaRf(w))}</b> — несовершенный вид: будущее = budu, budeš, bude… + инфинитив → <b>${esc(q.ans)}</b>`;
   }
   return esc(q.note);
 }
