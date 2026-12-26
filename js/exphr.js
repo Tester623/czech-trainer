@@ -1,0 +1,97 @@
+// Exam phrases for writing and speaking: hand-written, checked (26.12).
+// Item: [Russian, Czech versions separated by | (inside a version [a/b] = either word, [a/] = optional), note: when to use, group]
+
+export const GROUPS = { formal: 'Официальное письмо', informal: 'Письмо другу', opinion: 'Эссе / мнение', speak: 'Устная часть', picture: 'Описание картинки', link: 'Связки и структура' };
+
+export const ITEMS = [
+  // formal letter
+  ['Уважаемая госпожа …', 'vážená paní', 'начало официального письма женщине; фамилия в 5. п. = 1. п.: Vážená paní Nováková', 'formal'],
+  ['Уважаемый господин …', 'vážený pane', 'начало письма мужчине; фамилия в 5. п.: Vážený pane Nováku', 'formal'],
+  ['Уважаемые дамы и господа,', 'vážené dámy a pánové|vážené dámy, vážení pánové', 'когда адресат неизвестен (фирма, учреждение)', 'formal'],
+  ['Пишу Вам, потому что …', '[píšu/píši] vám, protože', 'первая фраза: причина письма; в письме Vám с большой буквы; píši — книжнее', 'formal'],
+  ['Обращаюсь к Вам с просьбой …', 'obracím se na vás s prosbou|obracím se na vás se žádostí', 'вежливая просьба; obracet se na koho (4. п.)', 'formal'],
+  ['Пишу Вам по поводу Вашего объявления.', '[píšu/píši] vám kvůli vašemu inzerátu|[píšu/píši] vám ohledně vašeho inzerátu|[píšu/píši] vám v souvislosti s vaším inzerátem|[píšu/píši] vám na základě vašeho inzerátu', 'ответ на объявление; ohledně + 2. п., kvůli + 3. п.', 'formal'],
+  ['Я хотел(а) бы спросить, …', '[chtěl/chtěla] bych se zeptat|rád bych se zeptal|ráda bych se zeptala', 'вежливый вопрос; zeptat se na + 4. п.', 'formal'],
+  ['Не могли бы Вы мне сообщить, …', '[mohl/mohla/mohli] byste mi [prosím/] sdělit|[nemohl/nemohla/nemohli] byste mi [prosím/] sdělit', 'mohl byste — к мужчине, mohla byste — к женщине, mohli byste — к нескольким', 'formal'],
+  ['Хочу пожаловаться на …', '[chtěl/chtěla] bych si stěžovat na|rád bych si stěžoval na|ráda bych si stěžovala na|chci si stěžovat na', 'жалоба (stížnost): stěžovat si na + 4. п.', 'formal'],
+  ['В приложении отправляю Вам своё резюме.', 'v příloze vám [posílám/zasílám] [svůj/] životopis|v příloze [posílám/zasílám] [svůj/] životopis|[posílám/zasílám] vám v příloze [svůj/] životopis|v příloze přikládám [svůj/] životopis', 'письмо о работе; zasílám — официальнее', 'formal'],
+  ['Заранее благодарю за ответ.', 'předem [vám/] děkuji za [vaši/] odpověď|děkuji [vám/] předem za [vaši/] odpověď', 'стандартная концовка официального письма', 'formal'],
+  ['Буду рад(а) скорому ответу.', 'budu [rád/ráda] za [vaši/] [brzkou/rychlou] odpověď', 'вежливо просит ответить быстро', 'formal'],
+  ['С уважением', 's pozdravem|s úctou', 'подпись официального письма; s úctou — очень официально', 'formal'],
+
+  // letter to a friend
+  ['Дорогая Яна!', 'milá Jano', 'начало письма подруге: имя в 5. п. (Jana → Jano)', 'informal'],
+  ['Дорогой Петр!', 'milý Petře', 'начало письма другу: 5. п. (Petr → Petře)', 'informal'],
+  ['Привет, Мартин!', '[ahoj/čau] Martine', 'неформальное приветствие; имя в 5. п.', 'informal'],
+  ['Спасибо за твоё письмо.', '[děkuji/děkuju/díky] za [tvůj/] [dopis/e-mail/email]|[děkuji/děkuju] ti za [tvůj/] [dopis/e-mail/email]', 'первая фраза ответа', 'informal'],
+  ['Извини, что я так долго не писал(а).', 'promiň, že jsem [ti/] tak dlouho [nepsal/nepsala]|promiň, že jsem tak dlouho [neodpovídal/neodpovídala]|omlouvám se, že jsem [ti/] tak dlouho [nepsal/nepsala]', 'извинение за паузу; promiň — к одному другу', 'informal'],
+  ['Как у тебя дела?', 'jak se máš|jak se ti daří', 'вопрос в начале письма', 'informal'],
+  ['У меня всё хорошо.', 'mám se dobře|mám se fajn|u mě je všechno v pořádku|všechno je v pořádku', 'ответ о себе; fajn — разговорное', 'informal'],
+  ['Хочу тебе рассказать, что …', 'chci ti [říct/povědět/napsat], že', 'переход к новостям', 'informal'],
+  ['Представь себе, …', 'představ si|představ si, že', 'оживляет рассказ о новости', 'informal'],
+  ['Передавай привет родителям.', 'pozdravuj [své/] rodiče|vyřiď [pozdrav/pozdravy] [svým/] rodičům|pozdravuj ode mě [své/] rodiče', 'в конце письма; pozdravovat koho (4. п.)', 'informal'],
+  ['Жду твоего ответа.', 'těším se na [tvou/tvoji] odpověď|čekám na [tvou/tvoji] odpověď', 'těším se — «с радостью жду»', 'informal'],
+  ['Напиши мне скорее!', 'napiš mi brzy|brzy mi napiš|napiš brzy|ozvi se brzy|napiš mi [brzo/co nejdřív]', 'ozvat se — «дать о себе знать»', 'informal'],
+  ['С дружеским приветом', 's přátelským pozdravem', 'нейтрально-дружеская подпись; совсем неформально — Měj se, Ahoj', 'informal'],
+
+  // essay, opinion
+  ['На мой взгляд, …', 'podle mého názoru|podle mě|z mého pohledu|z mého hlediska|dle mého názoru|podle mého mínění', 'вводит мнение; podle mě — разговорнее', 'opinion'],
+  ['Я думаю, что …', 'myslím si, že|myslím, že|domnívám se, že|já si myslím, že', 'domnívám se — книжнее, хорошо для эссе', 'opinion'],
+  ['Я убеждён (убеждена), что …', 'jsem [přesvědčen/přesvědčený/přesvědčena/přesvědčená], že', 'сильное мнение; přesvědčen — книжная краткая форма', 'opinion'],
+  ['С одной стороны, …', 'na jedné straně|na jednu stranu|z jedné strany', 'пара: na jedné straně… na druhé straně…', 'opinion'],
+  ['С другой стороны, …', 'na druhé straně|na druhou stranu|z druhé strany', 'вторая часть пары; вводит контраргумент', 'opinion'],
+  ['Я согласен (согласна) с тем, что …', 'souhlasím s tím, že', 'souhlasit s + 7. п.; одна форма для м. и ж.', 'opinion'],
+  ['Я не согласен с мнением, что …', 'nesouhlasím s názorem, že|nesouhlasím s tím, že', 'возражение чужому мнению', 'opinion'],
+  ['Многие люди думают, что …', '[mnoho/hodně] lidí si myslí, že|mnozí lidé si myslí, že|mnoho lidí se domnívá, že|mnozí lidé se domnívají, že|[spousta/řada] lidí si myslí, že', 'mnoho lidí + глагол в ед. ч. (mnoho lidí se domnívá), mnozí lidé + мн. ч. (mnozí lidé se domnívají)', 'opinion'],
+  ['Важно отметить, что …', 'je důležité [zmínit/poznamenat/podotknout], že', 'выделяет важный аргумент', 'opinion'],
+  ['Преимущество в том, что …', 'výhodou je, že|výhoda je v tom, že|výhoda spočívá v tom, že', 'аргумент «за»; spočívá v — книжнее', 'opinion'],
+  ['Недостаток в том, что …', 'nevýhodou je, že|nevýhoda je v tom, že|nevýhoda spočívá v tom, že', 'аргумент «против»', 'opinion'],
+  ['Из этого следует, что …', 'z toho vyplývá, že|z toho plyne, že', 'вывод из аргумента', 'opinion'],
+  ['В заключение я хотел(а) бы сказать, что …', '[závěrem/na závěr] bych [chtěl/chtěla] [říct/říci], že|[závěrem/na závěr] bych rád řekl, že|[závěrem/na závěr] bych ráda řekla, že', 'последний абзац эссе; říci — книжнее', 'opinion'],
+
+  // speaking
+  ['Можете, пожалуйста, повторить?', '[můžete/mohl byste/mohla byste/mohli byste] to prosím zopakovat|prosím, [můžete/mohl byste/mohla byste/mohli byste] to zopakovat|[můžete/mohl byste/mohla byste/mohli byste] to zopakovat, prosím|[můžete/mohl byste/mohla byste] prosím zopakovat otázku', 'не расслышал(а) вопрос экзаменатора', 'speak'],
+  ['Можете говорить помедленнее?', '[můžete/mohl byste/mohla byste/mohli byste] [prosím/] mluvit [trochu/] pomaleji', 'вежливая просьба к экзаменатору', 'speak'],
+  ['Я не совсем понял(а) вопрос.', 'úplně jsem [nerozuměl/nerozuměla] otázce|[nerozuměl/nerozuměla] jsem úplně otázce|úplně jsem [nepochopil/nepochopila] otázku', 'rozumět + 3. п. (otázce), pochopit + 4. п. (otázku)', 'speak'],
+  ['Как это сказать по-чешски?', 'jak se to řekne česky|jak se tomu česky říká|jak se tomu říká česky|jak se to česky řekne|jak se to řekne po česku', 'если не хватает слова — лучше спросить или описать', 'speak'],
+  ['Я не уверен(а).', 'nejsem si [jistý/jistá]|nejsem si tím [jistý/jistá]|já si nejsem [jistý/jistá]', 'být si jistý + 7. п. (книжно и 2. п.): nejsem si tím jistý', 'speak'],
+  ['Это хороший вопрос.', 'to je dobrá otázka|dobrá otázka', 'выигрывает время на размышление', 'speak'],
+  ['Дайте мне немного подумать.', 'nechte mě [chvíli/chvilku/] přemýšlet|dejte mi [chvíli/chvilku] [na rozmyšlenou/na přemýšlení]|musím se [chvíli/chvilku/] zamyslet', 'пауза перед ответом', 'speak'],
+  ['Как я уже сказал(а), …', 'jak jsem už [řekl/řekla]|jak už jsem [řekl/řekla]|jak jsem již [řekl/řekla]|jak [jsem už/už jsem] [zmínil/zmínila]', 'возврат к своей мысли; již — книжнее', 'speak'],
+  ['Я имею в виду, что …', 'myslím tím, že|tím chci říct, že|chci tím říct, že|mám [tím/] na mysli, že', 'уточняет сказанное', 'speak'],
+  ['Другими словами, …', 'jinými slovy|jinak řečeno', 'перефразирует мысль', 'speak'],
+  ['Мне кажется, что …', 'zdá se mi, že|připadá mi, že|mám pocit, že', 'мягкое мнение', 'speak'],
+  ['Если я правильно понимаю, …', '[pokud/jestli] [tomu/] [dobře/správně] rozumím|[pokud/jestli] to [dobře/správně] chápu', 'проверяет, правильно ли понят вопрос или собеседник', 'speak'],
+  ['Приведу пример.', 'uvedu [vám/] [jeden/] příklad', 'uvést příklad — «привести пример»', 'speak'],
+
+  // describing a picture
+  ['На картинке я вижу …', 'na [obrázku/fotce/fotografii] vidím', 'первая фраза описания', 'picture'],
+  ['На картинке изображено …', 'na obrázku je [zobrazeno/zachyceno]|obrázek [zachycuje/zobrazuje]', 'нейтрально-книжное начало', 'picture'],
+  ['На переднем плане …', 'v popředí', 'что ближе всего к зрителю', 'picture'],
+  ['На заднем плане …', 'v pozadí', 'что дальше всего', 'picture'],
+  ['Слева …', 'vlevo|nalevo|na levé straně', 'расположение предметов', 'picture'],
+  ['Справа …', 'vpravo|napravo|na pravé straně', 'расположение предметов', 'picture'],
+  ['В центре картинки …', 'uprostřed obrázku|ve středu obrázku|v centru obrázku', 'главный объект', 'picture'],
+  ['Кажется, что …', 'zdá se, že|vypadá to, že', 'предположение о том, что происходит', 'picture'],
+  ['Они выглядят счастливыми.', 'vypadají šťastně|zdá se, že jsou [šťastní/šťastné]|vypadají [šťastní/šťastné]', 'vypadat + наречие (обычнее): vypadá unaveně; можно и прилагательное: vypadá unavený', 'picture'],
+  ['Действие происходит в парке.', '[děj/scéna/situace] se odehrává v parku|odehrává se to v parku', 'odehrávat se — «происходить, разыгрываться»', 'picture'],
+  ['Женщина держит в руке …', 'žena drží v ruce', 'držet + 4. п.', 'picture'],
+  ['На нём надето …', 'má na sobě', 'описание одежды: má na sobě kabát (4. п.)', 'picture'],
+  ['Эта картинка напоминает мне …', '[ten/tento/tenhle/] obrázek mi připomíná', 'переход к личному опыту; připomínat komu co', 'picture'],
+
+  // linking words
+  ['Кроме того, …', 'kromě toho|mimo to|mimoto', 'добавляет аргумент', 'link'],
+  ['Более того, …', 'navíc|a navíc|ba co víc', 'усиливает аргумент', 'link'],
+  ['Поэтому …', 'proto|a proto|z toho důvodu|tudíž|takže', 'следствие', 'link'],
+  ['Однако …', 'nicméně|avšak|ovšem|ale', 'противопоставление; nicméně, avšak — книжнее', 'link'],
+  ['Например, …', 'například|kupříkladu|třeba', 'třeba — разговорнее', 'link'],
+  ['Во-первых, … во-вторых, …', '[za prvé/zaprvé], [za druhé/zadruhé]', 'перечисление аргументов', 'link'],
+  ['Наконец, …', 'nakonec|na závěr|a konečně|konečně', 'последний пункт перечисления', 'link'],
+  ['Прежде всего, …', 'především|v první řadě|hlavně', 'самое важное', 'link'],
+  ['Несмотря на то, что …', 'navzdory tomu, že|přestože|i když|ačkoli|ačkoliv|nehledě na to, že|bez ohledu na to, že', 'уступка; ačkoli, přestože — книжнее, i když — разговорнее', 'link'],
+  ['Благодаря тому, что …', 'díky tomu, že', 'положительная причина', 'link'],
+  ['Из-за того, что …', 'kvůli tomu, že', 'причина, обычно отрицательная', 'link'],
+  ['Так как …', 'jelikož|poněvadž|protože|vzhledem k tomu, že', 'причина в начале предложения; jelikož — книжнее', 'link'],
+  ['Что касается …', 'co se týče|co se týká|pokud jde o', 'co se týče + 2. п., pokud jde o + 4. п.', 'link'],
+  ['… зато …', 'zato|ale zato', 'компенсация: je to drahé, zato kvalitní', 'link'],
+];

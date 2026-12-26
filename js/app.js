@@ -3,8 +3,12 @@ import * as cz from './czech.js';
 import * as PR from './pron.js';
 import * as AS from './aspect.js';
 import * as TR from './translate.js';
+import * as OR from './ortho.js';
+import * as EX from './exphr.js';
+import { TEXTS } from './texts.js';
 // hand-written drills that share one item shape: pron = pronouns and numerals, asp = aspect, bych/aby, word order
-const DRILL = { pron: PR, asp: AS };
+const DRILL = { pron: PR, asp: AS, orth: OR };
+const DRILL_ID = { pron: 'n|', asp: 'a|', orth: 'o|' };
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -190,13 +194,13 @@ function formsTable(w) {
   if (w.p === 'verb') return verbTable(w);
   return '';
 }
-function speak(text) {
+function speak(text, rate = 0.95) {
   if (!('speechSynthesis' in window)) return toast('Озвучка не поддерживается');
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'cs-CZ';
   const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.toLowerCase().startsWith('cs'));
   if (v) u.voice = v;
-  u.rate = 0.95;
+  u.rate = rate;
   speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
 const speakBtn = text => S.settings.tts ? `<button class="speak" data-act="speak" data-t="${esc(text)}" aria-label="Произнести">🔊</button>` : '';
@@ -296,6 +300,7 @@ function renderWords() {
     const g = grammarLine(w);
     if (g) h += `<div class="gram">${g}</div>`;
     h += exampleHtml(w);
+    h += noteHtml(w.id);
     if (formsTable(w)) h += `<details><summary>Все формы</summary><div>${formsTable(w)}</div></details>`;
     h += `</div>`;
     const iv = preview(card && card.s !== undefined ? card : {}, Date.now(), S.settings.retention);
@@ -363,7 +368,7 @@ function undoWord() {
 
 // ---------- quiz engine (lazy mode, cases, placement) ----------
 let qs = null;
-const LAZY_MIX = [['word', 0.4], ['cloze', 0.18], ['fix', 0.08], ['tf', 0.07], ['prep', 0.06], ['gov', 0.09], ['verb', 0.08], ['pron', 0.07], ['asp', 0.06]];
+const LAZY_MIX = [['word', 0.4], ['cloze', 0.18], ['fix', 0.08], ['tf', 0.07], ['prep', 0.06], ['gov', 0.09], ['verb', 0.08], ['pron', 0.07], ['asp', 0.06], ['orth', 0.05]];
 
 function learnedIds() {
   return Object.keys(S.cards).filter(k => k[0] === 'r' && S.cards[k].s !== undefined).map(k => +k.slice(1));
@@ -541,18 +546,64 @@ function genHand(d, focus) {
 }
 const genPron = focus => genHand('pron', focus);
 const genAsp = () => genHand('asp');
+const genOrth = () => genHand('orth');
 // translation from Russian: typed whole phrase, several right versions, the learner may overrule the check
-function genTr() {
-  const list = TR.ITEMS.map((_, i) => i);
+const TRSRC = { tr: TR.ITEMS, phr: EX.ITEMS };
+function genTr(src = 'tr') {
+  const list = TRSRC[src].map((_, i) => i);
   let k = null;
-  for (let t = 0; t < 30 && k == null; t++) { const x = pick(list); if (!qs.recent.has('t' + x)) k = x; }
-  return trItem(k ?? pick(list));
+  for (let t = 0; t < 30 && k == null; t++) { const x = pick(list); if (!qs.recent.has(src + x)) k = x; }
+  return trItem(k ?? pick(list), src);
 }
-function trItem(i) {
-  qs?.recent.add('t' + i);
-  const it = TR.ITEMS[i];
-  return { t: 'tr', i, ru: it[0], note: it[2], ans: TR.shown(it), vars: TR.variants(it), all: TR.shownAll(it), options: [], correct: 0, cases: [],
-    spec: { t: 'tr', id: 't|' + it[0], ru: it[0] } };
+function trItem(i, src = 'tr') {
+  qs?.recent.add(src + i);
+  const it = TRSRC[src][i];
+  return { t: 'tr', src, i, ru: it[0], note: it[2], group: src === 'phr' ? EX.GROUPS[it[3]] || '' : '', ans: TR.shown(it), vars: TR.variants(it), all: TR.shownAll(it),
+    options: [], correct: 0, cases: [], spec: { t: 'tr', id: (src === 'tr' ? 't|' : 'p|') + it[0], ru: it[0], src } };
+}
+// ---------- dictation: hear a real sentence, type it ----------
+let dictCache = null;
+function dictPool() {
+  if (dictCache) return dictCache;
+  const seen = new Set(), all = [], mine = [];
+  for (const cl of CLOZE) {
+    if (seen.has(cl.s)) continue;
+    seen.add(cl.s);
+    const [t, ru] = SENT[cl.s];
+    const n = t.split(/\s+/).length;
+    if (!ru || n < 4 || n > 11 || !(cl.m || cl.d <= 4000)) continue;
+    all.push(cl.s);
+    if (cl.m || familiar(cl.w)) mine.push(cl.s);
+  }
+  return dictCache = mine.length >= 80 ? mine : all;
+}
+function pickSent(recent) {
+  const pool = dictPool();
+  for (let t = 0; t < 30; t++) { const x = pick(pool); if (!recent || !recent.has('d' + x)) return x; }
+  return pick(pool);
+}
+const genDict = () => dictItem(pickSent(qs.recent));
+function dictItem(s) {
+  qs?.recent.add('d' + s);
+  const [text, ru] = SENT[s];
+  return { t: 'dict', s, text, ru, ans: text, options: [], correct: 0, cases: [], spec: { t: 'dict', id: 'd|' + text, text } };
+}
+function answerDict() {
+  const q = qs.cur;
+  if (!q || q.answered !== null) return;
+  const raw = ($('.typein input')?.value || '').trim();
+  const val = TR.norm(raw), right = TR.norm(q.text);
+  if (!val) return;
+  const ok = val === right;
+  q.typed = raw; q.userAns = raw;
+  if (!ok) {
+    const d = trDiff(val, right), pretty = q.text.split(' ');
+    q.diff = { ...d, words: pretty.length === d.words.length ? pretty : d.words };
+    q.near = cz.stripDiacritics(val) === cz.stripDiacritics(right);
+  }
+  q.answered = ok ? 0 : -1;
+  record(q, ok);
+  render();
 }
 // word-level edit distance with the path: which words of the right version the answer lacks or has wrong
 function trDiff(my, right) {
@@ -608,7 +659,7 @@ function pronItem(i, d = 'pron') {
   const accept = a.split('|');
   const whole = s === '___';
   return choiceItem({ t: 'pron', d, i, before, after, ru, rule, hint: hint || '', topic: M.topicOf(rule), ans: accept[0], full: before + accept[0] + after, whole, choiceOnly: whole,
-    accept: new Set(accept.map(x => x.toLowerCase())), cases: c ? [c] : [], spec: { t: 'pron', id: (d === 'pron' ? 'n|' : 'a|') + s + (whole ? accept[0] : ''), d, s, a: accept[0] } },
+    accept: new Set(accept.map(x => x.toLowerCase())), cases: c ? [c] : [], spec: { t: 'pron', id: DRILL_ID[d] + s + (whole ? accept[0] : ''), d, s, a: accept[0] } },
     accept[0], shuffle(w.split('|')));
 }
 
@@ -766,7 +817,8 @@ function errItem(sp) {
   if (sp.t === 'gov') { const k = VAL.findIndex(v => valKey(v) === sp.key); return k < 0 ? null : govItem(k, sp.m); }
   if (sp.t === 'verb') { const w = word(sp.w, 'verb'); return w && w.f ? verbItem(w, sp.kind, sp.i) : null; }
   if (sp.t === 'pron') { const d = sp.d || 'pron', i = DRILL[d].ITEMS.findIndex(x => x[0] === sp.s && (x[0] !== '___' || x[1].split('|')[0] === sp.a)); return i < 0 ? null : pronItem(i, d); }
-  if (sp.t === 'tr') { const i = TR.ITEMS.findIndex(x => x[0] === sp.ru); return i < 0 ? null : trItem(i); }
+  if (sp.t === 'tr') { const src = sp.src || 'tr', i = TRSRC[src].findIndex(x => x[0] === sp.ru); return i < 0 ? null : trItem(i, src); }
+  if (sp.t === 'dict') { const i = SENT.findIndex(x => x[0] === sp.text); return i < 0 ? null : dictItem(i); }
   if (sp.t === 'fix') { const k = clozeByKey.get(sp.key); return k == null ? null : fixItem(k); }
   if (sp.t === 'build') { const k = clozeByKey.get(sp.key); return k == null ? null : buildItem(k); }
   return null;
@@ -788,7 +840,7 @@ function noteErr(q, ok) {
 // an error that is due, of the given exercise types, as a ready question
 function dueErrItem(types) {
   const now = Date.now();
-  const list = Object.entries(S.errs).filter(([id, e]) => e.due <= now && types.includes(e.s.t === 'pron' ? e.s.d || 'pron' : e.s.t) && !qs.recent.has('e' + id));
+  const list = Object.entries(S.errs).filter(([id, e]) => e.due <= now && types.includes(e.s.t === 'pron' ? e.s.d || 'pron' : e.s.t === 'tr' ? e.s.src || 'tr' : e.s.t) && !qs.recent.has('e' + id));
   if (!list.length) return null;
   const [id, e] = list.sort((a, b) => a[1].due - b[1].due)[0];
   qs.recent.add('e' + id);
@@ -823,7 +875,8 @@ function describeQ(q) {
   }
   if (q.t === 'fix') return `Найди ошибку: «${q.parts.map(x => x.w || x.s).join('')}». Ошибка: ${q.bad} → правильно ${q.b.ans} — ${q.cases.map(cs).join(' или ')}.${q.b.ru ? ` Перевод: ${q.b.ru}` : ''}`;
   if (q.t === 'build') return `Собрать предложение по переводу «${q.ru}». Правильно: ${q.sent}`;
-  if (q.t === 'tr') return `Перевод с русского: «${q.ru}». Правильно: ${q.ans}${q.all.length > 1 ? ` (можно и: ${q.all.slice(1, 3).join('; ')})` : ''}`;
+  if (q.t === 'dict') return `Диктант: на слух «${q.text}». Перевод: ${q.ru}`;
+  if (q.t === 'tr') return `${q.src === 'phr' ? 'Фраза к экзамену' : 'Перевод с русского'}: «${q.ru}». Правильно: ${q.ans}${q.all.length > 1 ? ` (можно и: ${q.all.slice(1, 3).join('; ')})` : ''}`;
   if (q.t === 'pron') return q.whole ? `Порядок слов: перевод «${q.ru}». Правильно: ${q.ans}` : `${DRILL[q.d].TOPICS[q.topic]}: «${q.before}___${q.after}»${q.hint ? ` (${q.hint})` : ''}. Правильно: ${q.ans}. Перевод: ${q.ru}`;
   if (q.t === 'tf') return `Верно ли написано: «${tfText(q)}»? ${q.correct === 0 ? 'Да, верно.' : `Нет: правильно ${q.b.ans}.`} ` + describeQ(q.b);
   if (q.t === 'prep') return `Падеж после предлога: ${q.p} + ?${q.ctx ? ` (${q.ctx})` : ''}. Правильно: ${cs(q.cases[0])}`;
@@ -905,7 +958,7 @@ function migrateMisses() {
 }
 
 // ---------- game: survival (3 lives, a clock on every question) and blitz (60 seconds) ----------
-const GAME_MIX = [['word', 0.28], ['cloze', 0.18], ['fix', 0.1], ['gov', 0.14], ['verb', 0.12], ['cons', 0.08], ['prep', 0.06], ['pron', 0.08], ['asp', 0.06]];
+const GAME_MIX = [['word', 0.28], ['cloze', 0.18], ['fix', 0.1], ['gov', 0.14], ['verb', 0.12], ['cons', 0.08], ['prep', 0.06], ['pron', 0.08], ['asp', 0.06], ['orth', 0.05]];
 const BLITZ_MS = 60e3;
 const GAME_MS = { blitz: 60e3, tf: 60e3, pairs: 90e3 };
 const GAME_NAME = { survival: 'Выживание', blitz: 'Блиц', tf: 'Верно или ошибка', pairs: 'Пары' };
@@ -1194,8 +1247,8 @@ function renderMatch(q) {
   return `<div class="hint">Соедини пары</div><div class="match"><div>${q.ids.map(id => cell('l', id)).join('')}</div><div>${q.right.map(id => cell('r', id)).join('')}</div></div>`;
 }
 // mock exam: a fixed mix of everything, typed answers, no hints until the end
-const EXAM_PLAN = [['word', 6], ['cloze', 7], ['gov', 4], ['verb', 4], ['pron', 4], ['asp', 3], ['prep', 3], ['fix', 3], ['build', 3]];
-const EXAM_PART = { word: 'Лексика', cloze: 'Падежи в предложении', gov: 'Управление', verb: 'Глаголы', prep: 'Предлоги', fix: 'Поиск ошибок', build: 'Порядок слов', pron: 'Местоимения и числа', asp: 'Вид, bych/aby, порядок слов' };
+const EXAM_PLAN = [['word', 6], ['cloze', 7], ['gov', 4], ['verb', 4], ['pron', 4], ['asp', 3], ['orth', 3], ['prep', 3], ['fix', 3], ['build', 3]];
+const EXAM_PART = { word: 'Лексика', cloze: 'Падежи в предложении', gov: 'Управление', verb: 'Глаголы', prep: 'Предлоги', fix: 'Поиск ошибок', build: 'Порядок слов', pron: 'Местоимения и числа', asp: 'Вид, bych/aby, порядок слов', orth: 'Правописание' };
 function examResult() {
   const by = {};
   for (const { q, ok } of qs.log) { const t = q.t === 'tf' ? q.b.t : q.t; const x = by[t] ||= [0, 0]; x[1]++; if (ok) x[0]++; }
@@ -1214,7 +1267,7 @@ function examResult() {
     <button class="btn-primary btn-wide" data-act="errs-start">Разобрать ошибки сейчас</button>`;
 }
 
-const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem, pron: genPron, asp: genAsp, tr: genTr };
+const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem, pron: genPron, asp: genAsp, tr: () => genTr('tr'), phr: () => genTr('phr'), orth: genOrth, dict: genDict };
 const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word' && q.t !== 'fix' && q.t !== 'tf';
 
 // Exercises use only words the user studies or very frequent ones, in sentences without rare words.
@@ -1289,13 +1342,13 @@ function genNext() {
     return GEN[weighted(GAME_MIX.map(x => x[0]), GAME_MIX.map(x => x[1]))]();
   }
   // every fourth question or so: a mistake whose repeat is due
-  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb', 'fix', 'pron', 'asp'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron', 'asp'] : [mode];
+  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb', 'fix', 'pron', 'asp', 'orth'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron', 'asp', 'orth'] : [mode];
   if (Math.random() < 0.25) { const it = dueErrItem(types); if (it && (!focus || !it.cases.length || it.cases.includes(focus))) return it; }
   if (kind === 'lazy') {
     const t = weighted(LAZY_MIX.map(x => x[0]), LAZY_MIX.map(x => x[1]));
     return GEN[t]();
   }
-  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron', 'asp'], [0.27, 0.16, 0.06, 0.11, 0.09, 0.07, 0.13, 0.11])](focus);
+  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron', 'asp', 'orth'], [0.25, 0.15, 0.06, 0.11, 0.08, 0.07, 0.12, 0.1, 0.06])](focus);
   return GEN[mode](focus);
 }
 function nextQ() {
@@ -1308,7 +1361,8 @@ function nextQ() {
   qs.cur.typedOk = null;
   if (qs.game) armTimer();
   render();
-  if (qs.cur.t === 'table' || (isTyped(qs.cur) && qs.cur.t !== 'fix')) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
+  if (qs.cur.t === 'dict') speak(qs.cur.text);
+  if (qs.cur.t === 'table' || qs.cur.t === 'tr' || qs.cur.t === 'dict' || (isTyped(qs.cur) && qs.cur.t !== 'fix')) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
 }
 function updateCase(c, ok) {
   const s = S.caseStat[c] ||= { ok: 0, n: 0 };
@@ -1316,9 +1370,17 @@ function updateCase(c, ok) {
   const tt = S.caseTot[c] ||= { ok: 0, n: 0 };
   tt.ok += ok ? 1 : 0; tt.n++;
 }
+const skillOf = q => q.t === 'pron' ? q.d || 'pron' : q.t === 'tr' ? q.src || 'tr' : q.t;
+function bump(k, ok) {
+  const t = today(); (t.act ||= {})[k] = (t.act[k] || 0) + 1;
+  const st = (S.tstat ||= {})[k] ||= { ok: 0, n: 0 };
+  st.n++; if (ok) st.ok++;
+}
 function record(q, ok) {
   qs.n++; if (ok) { qs.ok++; S.xp = (S.xp || 0) + 1; }
   const t = today(); t.n++; if (ok) t.ok++;
+  bump(skillOf(q), ok);
+  if (qs.mode === 'errs') t.er = (t.er || 0) + 1;
   for (const c of q.cases || []) updateCase(c, ok);
   noteErr(q, ok);
   if (q.t === 'word') {
@@ -1557,6 +1619,12 @@ function partsOf(q) {
     const n = valNote(q.head, q.gov);
     if (n) steps.push(['Сравни с русским', esc(n)]);
     steps.push(['Пример', `${esc(q.full)}${speakBtn(q.full)}`]);
+  } else if (q.t === 'dict') {
+    if (q.answered !== 0 && q.diff) {
+      h += `<div class="ru">Правильно: <b>${q.diff.words.map((w, i) => q.diff.mark[i] ? `<span class="tok ok">${esc(w)}</span>` : esc(w)).join(' ')}</b></div>`;
+      if (q.near) h += '<div class="small muted">почти — ошибка только в диакритике (čárka, háček, kroužek)</div>';
+    }
+    steps.push(['Целиком', `${esc(q.text)}${speakBtn(q.text)}<div class="small muted">${esc(q.ru)}</div>`]);
   } else if (q.t === 'tr') {
     if (q.answered !== 0 && q.diff) {
       h += `<div class="ru">Ближайший верный: <b>${q.diff.words.map((w, i) => q.diff.mark[i] ? `<span class="tok ok">${esc(w)}</span>` : esc(w)).join(' ')}</b></div>`;
@@ -1671,8 +1739,14 @@ function renderQuiz() {
         <div class="hint"><b>${esc(q.head)}</b> — ${esc(q.ru)}</div>`;
     }
     h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'dict') {
+    h += `<div class="hint">Диктант: послушай и напиши</div>
+      <div class="row dict-btns"><button class="btn-primary" data-act="say" data-t="${esc(q.text)}">🔊 Ещё раз</button><button data-act="say" data-slow="1" data-t="${esc(q.text)}">🐢 Медленно</button></div>`;
+    if (q.answered === null) h += `<form class="typein" data-form="dict"><input autocomplete="off" autocapitalize="sentences" autocorrect="off" spellcheck="false" lang="cs" placeholder="Что услышал">
+      <button class="btn-primary" type="submit">OK</button></form>${diaBar()}`;
+    else h += `<div class="typein"><input class="${q.answered === 0 ? 'ok' : 'bad'}" value="${esc(q.typed)}" disabled></div>`;
   } else if (q.t === 'tr') {
-    h += `<div class="hint">Переведи на чешский</div><div class="prompt">${esc(q.ru)}</div>`;
+    h += `<div class="hint">${q.src === 'phr' ? `Фраза к экзамену · ${esc(q.group)}` : 'Переведи на чешский'}</div><div class="prompt">${esc(q.ru)}</div>`;
     if (q.answered === null) h += `<form class="typein" data-form="tr"><input autocomplete="off" autocapitalize="sentences" autocorrect="off" spellcheck="false" lang="cs" placeholder="Напиши по-чешски">
       <button class="btn-primary" type="submit">OK</button></form>${diaBar()}`;
     else h += `<div class="typein"><input class="${q.answered === 0 ? 'ok' : 'bad'}" value="${esc(q.typed)}" disabled></div>`;
@@ -1759,6 +1833,7 @@ function renderQuizDone() {
       if (q.t === 'fix') return `<li><span class="w">${esc(q.bad)} → ${esc(q.b.ans)}</span><span class="r">${esc(q.b.sent)}</span></li>`;
       if (q.t === 'tf') return `<li><span class="w">${esc(tfText(q))}</span><span class="r">${q.correct === 0 ? 'было верно' : 'правильно: ' + esc(q.b.ans)}</span></li>`;
       if (q.t === 'build') return `<li><span class="w">${esc(q.sent)}</span><span class="r">${esc(q.ru)}</span></li>`;
+      if (q.t === 'dict') return `<li><span class="w">${esc(q.text)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'tr') return `<li><span class="w">${esc(q.ans)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'pron') return `<li><span class="w">${esc(q.full)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'match') return `<li><span class="w">${q.ids.filter(id => q.miss.has(id)).map(id => esc(W[id].w)).join(', ')}</span><span class="r">${q.ids.filter(id => q.miss.has(id)).map(id => esc(firstRu(W[id]))).join(', ')}</span></li>`;
@@ -1922,12 +1997,21 @@ function renderHome() {
       <button class="btn-primary btn-wide" data-act="go" data-to="placement">Пройти тест уровня</button>
       <button class="btn-wide" data-act="skip-place">Пропустить</button></div>`;
   }
-  h += `<div class="tiles">`;
+  h += planCard();
+  const read = Object.keys(S.read || {}).length;
+  h += `<h2>Навыки</h2><div class="tiles">`;
   h += tile({ to: 'words', c: C.words, ico: 'Aa', title: 'Слова', sub: `повторить ${due} · новых ${newL} из ${S.settings.newPerDay}`, chip: due + newL > 0 ? 'Учить' : '✓', wide: true });
   h += errCard(true);
+  h += tile({ to: 'cases', c: C.cases, ico: '7', title: 'Грамматика', sub: weak ? `слабее: ${weak[0]}. pád · ${Math.round(weak[1] * 100)}%` : 'падежи, глаголы, вид' });
+  h += tile({ to: 'read', c: C.gov, ico: '📖', title: 'Чтение', sub: `${read} из ${TEXTS.length} текстов, словарь по тапу` });
+  h += tile({ act: 'hub', m: 'dict', c: C.words, ico: '🎧', title: 'Диктант', sub: 'слушаешь и пишешь' });
+  h += tile({ to: 'speak', c: C.verb, ico: '🎤', title: 'Говорение', sub: 'повтори вслух, распознавание' });
+  h += tile({ act: 'hub', m: 'orth', c: C.err, ico: 'ý', title: 'Правописание', sub: 'byli / byly, mě / mně' });
+  h += tile({ act: 'hub', m: 'phr', c: C.gov, ico: '✉︎', title: 'Фразы к экзамену', sub: 'письмо, эссе, устная' });
+  h += tile({ act: 'hub', m: 'exam', c: '#0f172a', ico: '🎓', title: 'Пробный экзамен', sub: S.exams?.length ? `было ${S.exams[S.exams.length - 1].pct}%` : 'без подсказок' });
   h += tile({ to: 'game', c: C.game, ico: '🎮', title: 'Игра', sub: `рекорд ${Math.max(0, ...Object.values(S.game?.best || {}))}` });
   h += tile({ to: 'lazy', c: C.lazy, ico: '☕', title: 'Лень', sub: `${S.settings.lazyLen} вопросов, тапы` });
-  h += tile({ to: 'cases', c: C.cases, ico: '7', title: 'Грамматика', sub: weak ? `слабее: ${weak[0]}. pád · ${Math.round(weak[1] * 100)}%` : 'предложения, таблицы' });
+  h += tile({ to: 'stats', c: C.ref, ico: '📈', title: 'Статистика', sub: 'прогресс и прогноз' });
   h += tile({ to: 'ref', c: C.ref, ico: '☰', title: 'Справка', sub: 'падежи, управление' });
   h += `</div>`;
   h += `<div class="card"><div class="row"><b>Точность по падежам</b><span class="spacer"></span><span class="small muted">недавние ответы</span></div>${caseBars()}</div>`;
@@ -1948,6 +2032,212 @@ function errCard(wide = true) {
   const sub = due ? `пора повторить ${due} · всего ${total}` : `всего ${total} · следующий ${errLater(next)}`;
   return tile({ act: 'errs-start', c: C.err, ico: '↺', title: 'Ошибки', sub, chip: due ? String(due) : '', wide });
 }
+// ---------- plan of the day: retrieval first (words, mistakes), then mixed grammar, then one skill that rotates by day ----------
+const SKILLS = [['read', '📖 Чтение', '1 текст', 1], ['dict', '🎧 Диктант', '10 фраз', 10], ['orth', 'ý Правописание', '15 заданий', 15],
+  ['speak', '🎤 Говорение', '10 фраз', 10], ['phr', '✉︎ Фразы к экзамену', '10 фраз', 10]];
+function planSteps() {
+  const t = today(), act = t.act || {};
+  const words = dueKeys().length + newLeft();
+  const errs = errDue();
+  const gram = ['cloze', 'cons', 'prep', 'gov', 'verb', 'fix', 'build', 'pron', 'asp', 'tr', 'tf', 'table'].reduce((a, k) => a + (act[k] || 0), 0);
+  const day = Math.floor((Date.now() - 4 * 3600e3) / DAY);
+  const [k, title, goal, n] = SKILLS[day % SKILLS.length];
+  return [
+    { title: 'Aa Слова: повторение и новые', sub: words ? `осталось ${words}` : 'готово', done: !words, run: () => go('words') },
+    { title: '↺ Ошибки, которым пора', sub: errs ? `${Math.min(t.er || 0, 20)} из 20 · ждут ${errs}` : 'нет', done: !errs || (t.er || 0) >= 20, run: () => { go('cases'); startQuiz('cases', { mode: 'errs', len: 20, typed: S.settings.caseMode === 'type' }); render(); } },
+    { title: '🎲 Грамматика вперемешку', sub: `${Math.min(gram, 20)} из 20`, done: gram >= 20, run: () => { go('cases'); startQuiz('cases', { mode: 'mix', len: 20, typed: S.settings.caseMode === 'type' }); render(); } },
+    { title: title + ' — навык дня', sub: `${Math.min(act[k] || 0, n)} из ${goal}`, done: (act[k] || 0) >= n, run: () => {
+      if (k === 'read') { const next = TEXTS.find(x => !S.read?.[x.id]) || pick(TEXTS); return go('read/' + next.id); }
+      if (k === 'speak') return go('speak');
+      go('cases'); startQuiz('cases', { mode: k, len: n, typed: S.settings.caseMode === 'type' }); render();
+    } },
+  ];
+}
+function runStep(st) { if (st) st.run(); }
+function examLine() {
+  const d = S.settings.examDate;
+  if (!d) return '<a href="#more" class="small">Укажи дату экзамена в настройках — посчитаю темп</a>';
+  const days = Math.ceil((new Date(d + 'T09:00') - Date.now()) / DAY);
+  if (days < 0) return '<span class="small muted">Дата экзамена прошла — обнови её в настройках</span>';
+  const inWork = Object.keys(S.cards).filter(k => k[0] === 'r').length;
+  const goal = 3000, per = days ? Math.ceil(Math.max(0, goal - inWork) / days) : 0;
+  return `<span class="small"><b>До экзамена ${days} дн.</b> ${inWork >= goal ? '· словарь уровня B2 уже в работе' : `· чтобы к нему было ${goal} слов, нужно ~${per} новых в день (сейчас ${S.settings.newPerDay})`}</span>`;
+}
+function planCard() {
+  const st = planSteps(), done = st.filter(x => x.done).length;
+  return `<div class="card plan"><div class="row"><b>План на сегодня</b><span class="spacer"></span><span class="small muted">${done} из ${st.length}</span></div>
+    <div>${examLine()}</div>
+    <ul class="plan-list">${st.map((x, i) => `<li class="tap${x.done ? ' done' : ''}" data-act="plan" data-i="${i}"><span class="ck">${x.done ? '✓' : i + 1}</span><span class="pt">${x.title}</span><span class="small muted">${x.sub}</span></li>`).join('')}</ul>
+    ${done < st.length ? '<button class="btn-primary btn-wide" data-act="plan-next">Продолжить план</button>' : '<p class="small">✓ План выполнен. Дальше — что хочется: игра, чтение, экзамен.</p>'}</div>`;
+}
+
+// ---------- reading: texts with a dictionary on tap and comprehension questions ----------
+let rd = null, formIdx = null;
+function formIndex() {
+  if (formIdx) return formIdx;
+  formIdx = new Map();
+  for (const w of W) for (const f of [w.w, ...(w.f || [])]) for (const x of String(f).split('/')) {
+    const k = x.trim().toLowerCase();
+    if (!k || k.includes(' ')) continue;
+    const a = formIdx.get(k);
+    if (!a) formIdx.set(k, [w.id]); else if (!a.includes(w.id)) a.push(w.id);
+  }
+  for (const a of formIdx.values()) a.sort((x, y) => rankPos[x] - rankPos[y]);
+  return formIdx;
+}
+function renderReadList() {
+  let h = `<h1>Чтение</h1><p class="small muted">Тапни любое слово — перевод и кнопка «Учить». Потом ответь на вопросы, как на экзамене. Можно слушать текст.</p>`;
+  for (const lv of ['B1', 'B2']) {
+    h += `<h2>${lv}</h2>`;
+    for (const x of TEXTS.filter(t => t.level === lv)) {
+      const r = S.read?.[x.id];
+      h += `<div class="card tap read-item" data-act="go" data-to="read/${x.id}"><div class="row"><b>${esc(x.title)}</b><span class="spacer"></span>${r ? `<span class="tag">${r.ok}/${r.n} ✓</span>` : ''}</div>
+        <div class="small muted">${esc(x.topic)} · ${x.text.split(/\s+/).length} слов</div></div>`;
+    }
+  }
+  view().innerHTML = h;
+}
+function renderRead(id) {
+  const T = TEXTS.find(x => x.id === id);
+  if (!T) return go('read');
+  if (!rd || rd.id !== id) rd = { id, ans: {}, gl: null, showRu: false, saved: false };
+  const para = T.text.split(/\n\s*\n/).map(pg => '<p>' + pg.split(/(\p{L}+)/u).map((x, i) => i % 2 ? `<span class="rw" data-act="gl" data-w="${esc(x)}">${esc(x)}</span>` : esc(x)).join('') + '</p>').join('');
+  let h = `<div class="sess-top"><button class="icon-btn" data-act="go" data-to="read">‹ Тексты</button><span class="spacer"></span>
+    <button class="icon-btn" data-act="say" data-t="${esc(T.text)}" aria-label="Слушать">🔊</button><button class="icon-btn" data-act="read-stop" aria-label="Стоп">⏹</button></div>
+    <h1>${esc(T.title)}</h1><div class="small muted">${T.level} · ${esc(T.topic)}</div>
+    <div class="card reading">${para}</div>
+    <button class="linkish" data-act="read-ru">${rd.showRu ? 'Скрыть' : 'Показать'} краткое содержание по-русски</button>${rd.showRu ? `<p class="small">${esc(T.ru)}</p>` : ''}
+    <h2>Вопросы</h2>`;
+  T.q.forEach(([qq, opts, right, why], qi) => {
+    const a = rd.ans[qi];
+    h += `<div class="card"><div><b>${qi + 1}.</b> ${esc(qq)}</div><div class="opts">${opts.map((o, i) => {
+      const cls = a === undefined ? '' : i === right ? ' ok' : i === a ? ' bad' : '';
+      return `<button class="opt${cls}" ${a === undefined ? `data-act="rq" data-q="${qi}" data-i="${i}"` : 'disabled'}>${esc(o)}</button>`;
+    }).join('')}</div>${a !== undefined ? `<div class="small${a === right ? '' : ' bad-t'}">${a === right ? '✓ ' : '✗ '}${esc(why)}</div>` : ''}</div>`;
+  });
+  const n = Object.keys(rd.ans).length;
+  if (n === T.q.length) {
+    const ok = T.q.filter((x, i) => rd.ans[i] === x[2]).length;
+    h += `<div class="card"><b>Итог: ${ok} из ${T.q.length}</b>${ok < T.q.length ? '<p class="small muted">Перечитай места из пояснений — экзамен проверяет детали и отрицания (ne-, jen, ještě ne).</p>' : ''}
+      <button class="btn-primary btn-wide" data-act="go" data-to="read">К списку текстов</button></div>`;
+  }
+  h += `<div id="gloss">${rd.gl ? glossHtml(rd.gl) : ''}</div>`;
+  view().innerHTML = h;
+}
+function glossHtml(word) {
+  const T = TEXTS.find(x => x.id === rd.id), low = word.toLowerCase();
+  const own = (T.gloss || []).find(([f]) => f.toLowerCase() === low);
+  const ids = (formIndex().get(low) || []).slice(0, 2);
+  let h = `<div class="gloss card"><div class="row"><b>${esc(word)}</b>${speakBtn(word)}<span class="spacer"></span><button class="icon-btn" data-act="gl-close">✕</button></div>`;
+  if (own) h += `<div>${esc(own[1])}</div>`;
+  for (const id of ids) {
+    const w = W[id], c = S.cards['r' + id];
+    h += `<div class="row gl-w"><span><b>${esc(w.w)}</b> — ${esc(w.ru)}</span><span class="spacer"></span>${c && !c.known ? '<span class="small muted">в карточках</span>' : `<button class="btn-small" data-act="w-learn" data-id="${id}">Учить</button>`}</div>`;
+  }
+  if (!own && !ids.length) h += '<div class="small muted">Нет в словаре приложения</div>';
+  return h + '</div>';
+}
+function showGloss(w) { if (!rd) return; rd.gl = w; $('#gloss').innerHTML = glossHtml(w); }
+function readAnswer(qi, i) {
+  const T = TEXTS.find(x => x.id === rd.id);
+  if (rd.ans[qi] !== undefined) return;
+  rd.ans[qi] = i;
+  const ok = i === T.q[qi][2];
+  const t = today(); t.n++; if (ok) { t.ok++; S.xp = (S.xp || 0) + 1; }
+  if (Object.keys(rd.ans).length === T.q.length && !rd.saved) {
+    rd.saved = true;
+    const good = T.q.filter((x, k) => rd.ans[k] === x[2]).length;
+    (S.read ||= {})[T.id] = { ok: good, n: T.q.length, at: Date.now() };
+    bump('read', good * 2 >= T.q.length);
+  }
+  save(); render();
+}
+
+// ---------- speaking: repeat after the voice, speech recognition compares the words ----------
+let sp = null;
+function renderSpeak() {
+  if (!sp) { sp = { recent: new Set(), res: null, n: 0, sum: 0, on: false }; sp.s = pickSent(sp.recent); sp.recent.add('d' + sp.s); }
+  const [text, ru] = SENT[sp.s];
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let h = `<div class="sess-top"><button class="icon-btn" data-act="go" data-to="home" aria-label="Выйти">✕</button><span class="spacer"></span><span class="small muted">${sp.n ? `фраз: ${sp.n} · в среднем ${Math.round(sp.sum / sp.n * 100)}%` : ''}</span></div>
+    <div class="card"><div class="hint">Говорение: послушай, потом скажи сам</div><div class="sent">${esc(text)}</div><div class="hint">${esc(ru)}</div>
+    <div class="row dict-btns"><button data-act="say" data-t="${esc(text)}">🔊 Послушать</button><button data-act="say" data-slow="1" data-t="${esc(text)}">🐢 Медленно</button></div>`;
+  if (sp.res) {
+    const { heard, score, marks, words } = sp.res;
+    h += `<div class="ru">Распознано: «${esc(heard)}»</div><div class="ru">${words.map((w, i) => marks[i] ? `<span class="tok bad">${esc(w)}</span>` : esc(w)).join(' ')}</div>
+      <div><b>${Math.round(score * 100)}%</b> ${score >= 0.9 ? '— отлично' : score >= 0.6 ? '— почти, повтори выделенные слова' : '— послушай медленно и попробуй ещё'}</div>`;
+  }
+  h += `</div>`;
+  if (SR) h += `<button class="btn-primary btn-wide" data-act="sp-rec">${sp.on ? '… говори' : sp.res ? '🎤 Ещё раз' : '🎤 Сказать'}</button>`;
+  else h += `<p class="small muted">Распознавание речи в этом браузере недоступно — повтори вслух за диктором (shadowing) и оцени себя.</p>`;
+  h += `<div class="row"><button class="btn-wide" data-act="sp-self" data-ok="0">Сбился</button><button class="btn-wide" data-act="sp-self" data-ok="1">Сказал чисто</button></div>
+    <button class="btn-wide" data-act="sp-next">Следующая фраза ›</button>
+    <p class="small muted">Метод «теневого повтора»: слушай фразу и сразу повторяй с той же интонацией. Распознавание — подсказка: имена и редкие слова оно может не узнать.</p>`;
+  view().innerHTML = h;
+}
+function spRecord() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || sp.on) return;
+  const rec = new SR();
+  rec.lang = 'cs-CZ'; rec.interimResults = false; rec.maxAlternatives = 3;
+  const target = TR.norm(SENT[sp.s][0]), pretty = SENT[sp.s][0].split(' ');
+  rec.onresult = e => {
+    const alts = [...e.results[0]].map(a => a.transcript);
+    const best = alts.map(a => ({ a, d: trDiff(TR.norm(a), target) })).sort((x, y) => x.d.dist - y.d.dist)[0];
+    const marks = best.d.mark, words = pretty.length === best.d.words.length ? pretty : best.d.words;
+    const score = Math.max(0, 1 - best.d.dist / Math.max(1, words.length));
+    sp.res = { heard: best.a, score, marks, words };
+    sp.n++; sp.sum += score; bump('speak', score >= 0.8); save();
+  };
+  rec.onerror = e => { toast(e.error === 'not-allowed' ? 'Нет доступа к микрофону' : 'Не расслышал, попробуй ещё'); };
+  rec.onend = () => { sp.on = false; if (route === 'speak') render(); };
+  sp.on = true; render();
+  try { rec.start(); } catch { sp.on = false; render(); }
+}
+function spSelf(ok) {
+  sp.n++; sp.sum += ok ? 1 : 0.3; bump('speak', ok); save();
+  sp.s = pickSent(sp.recent); sp.recent.add('d' + sp.s); sp.res = null; render();
+}
+
+// ---------- statistics ----------
+const SKILL_NAME = { word: 'Слова (тесты)', cloze: 'Падежи в предложениях', cons: 'Конструктор', prep: 'Предлоги', gov: 'Управление', verb: 'Глаголы', fix: 'Найди ошибку',
+  build: 'Собери фразу', tf: 'Верно / ошибка', table: 'Склонение', pron: 'Местоимения и числа', asp: 'Вид и порядок слов', orth: 'Правописание', tr: 'Перевод с русского',
+  phr: 'Фразы к экзамену', dict: 'Диктант', speak: 'Говорение', read: 'Чтение (тексты)' };
+function renderStats() {
+  const cards = Object.entries(S.cards).filter(([k]) => k[0] === 'r').map(([, c]) => c);
+  const learning = cards.filter(c => c.s !== undefined && c.st !== 1 && !c.known).length;
+  const known = cards.filter(c => c.st === 1 || c.known).length, queued = cards.filter(c => c.s === undefined && !c.known).length;
+  const fc = Array.from({ length: 7 }, (_, i) => Object.values(S.cards).filter(c => c.s !== undefined && c.due < dayEnd() + i * DAY && (i === 0 || c.due >= dayEnd() + (i - 1) * DAY)).length);
+  const mx = Math.max(1, ...fc);
+  let h = `<h1>Статистика</h1>
+    <div class="card"><b>Слова</b><div class="stat-row"><div><b>${known}</b><span>выучено</span></div><div><b>${learning}</b><span>учится</span></div><div><b>${queued}</b><span>в очереди</span></div></div>
+      <div class="small muted">${examLine()}</div></div>
+    <div class="card"><b>Повторы на неделю вперёд</b><div class="week">${fc.map((n, i) => `<div class="bar"><small>${n}</small><i style="height:${Math.max(3, n / mx * 34)}px"></i>${i ? '+' + i : 'сег.'}</div>`).join('')}</div>
+      <p class="small muted">Интервальное повторение (FSRS): слово возвращается, когда ты вот-вот его забудешь — так запоминается за минимум повторов.</p></div>
+    <div class="card"><b>Точность по навыкам</b><div class="skills">`;
+  const ts = Object.entries(S.tstat || {}).filter(([, v]) => v.n >= 3).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
+  h += ts.length ? ts.map(([k, v]) => { const p = Math.round(v.ok / v.n * 100); return `<div class="sk"><span>${esc(SKILL_NAME[k] || k)}</span><div class="xpbar"><i style="width:${p}%;background:${p < 60 ? 'var(--bad)' : p < 80 ? 'var(--amber)' : 'var(--green)'}"></i></div><small>${p}% · ${v.n}</small></div>`; }).join('')
+    : '<p class="small muted">Пока мало ответов.</p>';
+  h += `</div></div><div class="card"><b>Минуты за 12 недель</b><div class="heat">`;
+  for (let i = 83; i >= 0; i--) {
+    const m = (S.days[dayKey(Date.now() - i * DAY)]?.sec || 0) / 60;
+    h += `<i title="${Math.round(m)} мин" style="opacity:${m ? Math.min(1, 0.25 + m / 30) : 0.08}"></i>`;
+  }
+  h += `</div></div>`;
+  if (S.exams?.length) h += `<div class="card"><b>Пробные экзамены</b><p class="small">${S.exams.slice(-10).map(e => `${new Date(e.at).toLocaleDateString('ru', { day: 'numeric', month: 'short' })}: <b>${e.pct}%</b>`).join(' · ')}</p></div>`;
+  h += `<div class="card small"><b>Как устроено обучение</b><ul class="tips">
+    <li><b>Вспоминание, а не перечитывание</b> — везде сначала ответ из головы, потом проверка.</li>
+    <li><b>Интервалы</b> — слова и ошибки возвращаются по расписанию (карточки — FSRS, ошибки — 10 мин → 1 д → 3 д → 7 д…).</li>
+    <li><b>Чередование</b> — «Микс» и план дня перемешивают темы: так мозг учится выбирать правило, а не повторять одно.</li>
+    <li><b>Производство</b> — ввод с клавиатуры, перевод с русского, диктант и говорение запоминаются сильнее выбора из вариантов.</li>
+    <li><b>Своя ассоциация</b> — к трудному слову напиши в карточке картинку или созвучие: так оно цепляется к тому, что уже знаешь.</li>
+    <li><b>Контекст</b> — слова из текстов добавляй кнопкой «Учить»: слово с историей помнится лучше слова из списка.</li></ul></div>`;
+  view().innerHTML = h;
+}
+function noteHtml(id) {
+  return `<details class="note"${S.notes?.[id] ? ' open' : ''}><summary>Моя ассоциация</summary><textarea data-note="${id}" rows="2" placeholder="Картинка, созвучие, похожее русское слово…">${esc(S.notes?.[id] || '')}</textarea></details>`;
+}
+
 function renderCases() {
   const f = casesFocus;
   let h = `<h1>Грамматика</h1>
@@ -1966,6 +2256,9 @@ function renderCases() {
     ${mode('pron', C.verb, '👥', 'Местоимения и числа', 'mi / mně, svůj, pět studentů')}
     ${mode('asp', C.verb, '⏳', 'Вид и порядок слов', 'psal / napsal, bych, aby, se mi')}
     ${mode('tr', C.verb, '✍️', 'Перевод с русского', 'пишешь фразу целиком')}
+    ${mode('orth', C.err, 'ý', 'Правописание', 'byli / byly, mě / mně, ů / ú')}
+    ${mode('phr', C.gov, '✉︎', 'Фразы к экзамену', 'письмо, эссе, устная часть')}
+    ${mode('dict', C.words, '🎧', 'Диктант', 'слушаешь и пишешь')}
     ${mode('cons', C.cases, '＋', 'Конструктор', 'v + nový dům')}
     ${mode('table', C.cases, '▦', 'Склонение', 'таблица, ввод')}
     ${mode('prep', C.cases, '→', 'Предлоги', 'какой падеж')}
@@ -2065,7 +2358,7 @@ function renderWordPage(id) {
     <div class="card"><div class="flash" style="min-height:0"><div class="front" style="padding-top:4px"><div class="word">${esc(w.w)}${speakBtn(w.w)}</div>
     <div class="meta">${esc(posLabel(w))}${w.tp ? `<span class="tag">${esc(w.tp)}</span>` : ''}</div></div>
     <div class="tr">${esc(w.ru)}</div>${w.en ? `<div class="en">${esc(w.en)}</div>` : ''}${grammarLine(w) ? `<div class="gram">${grammarLine(w)}</div>` : ''}
-    ${exampleHtml(w, 2)}</div>${formsTable(w) ? `<h3>Формы</h3>${formsTable(w)}` : ''}</div>
+    ${exampleHtml(w, 2)}${noteHtml(w.id)}</div>${formsTable(w) ? `<h3>Формы</h3>${formsTable(w)}` : ''}</div>
     <p class="small muted">${esc(status)} · частотность №${rankPos[id] + 1} ${flagBtn(id)}</p>
     <div class="row"><button class="btn-wide" data-act="w-learn" data-id="${id}">Учить</button><button class="btn-wide" data-act="w-known" data-id="${id}">Уже знаю</button></div>`;
 }
@@ -2077,6 +2370,7 @@ function renderMore() {
   view().innerHTML = `<div class="hero"><h1>Настройки</h1></div>
     <div class="card">
       <div class="set"><label>Новых слов в день</label>${sel('newPerDay', [[5, 5], [10, 10], [15, 15], [20, 20], [30, 30]])}</div>
+      <div class="set"><label>Дата экзамена</label><input type="date" data-setd="examDate" value="${esc(st.examDate || '')}"></div>
       <div class="set"><label>Цель в день, минут</label>${sel('goal', [[5, 5], [10, 10], [15, 15], [20, 20], [30, 30], [45, 45]])}</div>
       <div class="set"><label>Академическая лексика (экзамен B2)</label>${sel('acad', [[0, 'не добавлять'], [4, 'каждое 4-е'], [3, 'каждое 3-е'], [2, 'каждое 2-е']])}</div>
       <div class="set"><label>Карточки рус → чеш</label>${sel('prod', [[true, 'да'], [false, 'нет']])}</div>
@@ -2153,7 +2447,7 @@ function lifeXpCard(full) {
 // ---------- router ----------
 let route = 'home';
 // app build shown in settings and in the mistakes export; keep equal to VERSION in sw.js
-const APP_VERSION = 'v15';
+const APP_VERSION = 'v16';
 let updateReady = false;
 function go(to) { if (updateReady) { location.hash = '#' + to; return location.reload(); } location.hash = '#' + to; }
 function render() {
@@ -2170,6 +2464,9 @@ function render() {
     case 'sweep': return renderSweep();
     case 'more': return renderMore();
     case 'errlist': return renderErrList();
+    case 'read': return route.split('/')[1] ? renderRead(route.split('/')[1]) : renderReadList();
+    case 'speak': return renderSpeak();
+    case 'stats': return renderStats();
     default: return renderHome();
   }
 }
@@ -2181,6 +2478,8 @@ function onRoute() {
     if (r === 'words') ws = null;
     if (r === 'placement') pl = null;
     if (r === 'sweep') sw = null;
+    if (r === 'speak') sp = null;
+    if (r !== 'read') rd = null;
     if (r !== 'lazy' && r !== 'cases' && r !== 'game') qs = null;
     if ((r === 'lazy' || r === 'cases' || r === 'game') && qs && qs.kind !== r) qs = null;
   }
@@ -2201,6 +2500,17 @@ const actions = {
   choose: d => (qs ? answerChoice(+d.i) : null),
   next: () => nextQ(),
   'tr-ok': () => trOverrule(),
+  say: d => speak(d.t, d.slow ? 0.6 : 0.95),
+  plan: d => runStep(planSteps()[+d.i]),
+  'plan-next': () => { const st = planSteps().find(x => !x.done); st ? runStep(st) : toast('План на сегодня выполнен'); },
+  gl: d => showGloss(d.w),
+  'gl-close': () => { if (rd) rd.gl = null; $('#gloss').innerHTML = ''; },
+  rq: d => readAnswer(+d.q, +d.i),
+  'read-ru': () => { rd.showRu = !rd.showRu; render(); },
+  'read-stop': () => speechSynthesis.cancel(),
+  'sp-rec': () => spRecord(),
+  'sp-self': d => spSelf(d.ok === '1'),
+  'sp-next': () => { sp.s = pickSent(sp.recent); sp.recent.add('d' + sp.s); sp.res = null; render(); },
   quit: () => { const k = qs.kind; clearInterval(gameTick); qs = null; k === 'lazy' ? go('home') : render(); },
   'game-start': d => { startQuiz('game', { game: d.g }); },
   again: () => { const { kind, mode, focus, len, typed } = qs; startQuiz(kind, { mode, focus, len: mode === 'errs' ? 20 : len, typed }); },
@@ -2210,6 +2520,7 @@ const actions = {
   'round-share': () => shareText(sessionErrsText(), 'Мои ошибки в чешском'),
   'errs-start': () => { go('cases'); startQuiz('cases', { mode: 'errs', len: 20, typed: S.settings.caseMode === 'type' }); render(); },
   'lazy-start': d => { S.settings.lazyLen = +d.n; save(); startQuiz('lazy', { len: +d.n }); },
+  hub: d => { go('cases'); startQuiz('cases', { mode: d.m, len: d.m === 'exam' ? 0 : 15, typed: S.settings.caseMode === 'type' }); render(); },
   'cases-start': d => startQuiz('cases', { mode: d.m, focus: casesFocus, len: d.m === 'table' ? 6 : d.m === 'build' ? 10 : 20, typed: S.settings.caseMode === 'type' }),
   tile: d => buildTap(+d.i),
   untile: d => buildUntap(+d.i),
@@ -2275,9 +2586,11 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => {
   if (e.target.dataset.form === 'typed') { e.preventDefault(); answerTyped(); }
   if (e.target.dataset.form === 'tr') { e.preventDefault(); answerTr(); }
+  if (e.target.dataset.form === 'dict') { e.preventDefault(); answerDict(); }
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.setd) { S.settings[t.dataset.setd] = t.value; save(); toast('Сохранено'); }
   if (t.dataset.set) {
     const v = t.value;
     S.settings[t.dataset.set] = v === 'true' ? true : v === 'false' ? false : +v;
@@ -2293,10 +2606,11 @@ document.addEventListener('change', e => {
   }
 });
 document.addEventListener('input', e => {
+  if (e.target.dataset.note) { (S.notes ||= {})[e.target.dataset.note] = e.target.value; save(); return; }
   if (e.target.id === 'dq') { refQuery = e.target.value; $('#dres').innerHTML = dictResults(refQuery); }
 });
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' && e.key !== 'Enter') return;
+  if (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.key !== 'Enter')) return;
   const r = route.split('/')[0];
   if (r === 'words' && ws && ws.i < ws.q.length) {
     if ((e.key === ' ' || e.key === 'Enter') && !ws.shown) { e.preventDefault(); ws.shown = true; render(); }

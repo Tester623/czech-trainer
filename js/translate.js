@@ -70,7 +70,7 @@ export const ITEMS = [
 ];
 
 // the right answer to show: first variant, first word of each [..], capital letter + the Russian end mark
-export const shown = item => { const v = shownAll(item)[0]; return v + (item[0].endsWith('?') ? '?' : item[0].endsWith('!') ? '!' : '.'); };
+export const shown = item => { const v = shownAll(item)[0]; const r = item[0].trim(); return v + (/[…,]$|\.\.\.$/.test(r) || /[,:]$/.test(v) ? '' : r.endsWith('?') ? '?' : r.endsWith('!') ? '!' : '.'); };
 export const shownAll = item => item[1].split('|').flatMap(expand).map(v => v.replace(/ +/g, ' ').replace(/ ,/g, ',')).map(v => v[0].toUpperCase() + v.slice(1));
 const SPLIT = /\[([^\]]+)\]/;
 function expand(v) {
