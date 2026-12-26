@@ -1,5 +1,6 @@
 import { review, preview, knownCard, ivlLabel } from './fsrs.js';
 import * as cz from './czech.js';
+import * as PR from './pron.js';
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -358,7 +359,7 @@ function undoWord() {
 
 // ---------- quiz engine (lazy mode, cases, placement) ----------
 let qs = null;
-const LAZY_MIX = [['word', 0.4], ['cloze', 0.18], ['fix', 0.08], ['tf', 0.07], ['prep', 0.06], ['gov', 0.11], ['verb', 0.1]];
+const LAZY_MIX = [['word', 0.4], ['cloze', 0.18], ['fix', 0.08], ['tf', 0.07], ['prep', 0.06], ['gov', 0.1], ['verb', 0.09], ['pron', 0.08]];
 
 function learnedIds() {
   return Object.keys(S.cards).filter(k => k[0] === 'r' && S.cards[k].s !== undefined).map(k => +k.slice(1));
@@ -525,6 +526,23 @@ function tableItem(w, hide) {
   return { t: 'table', w: w.id, hide: hide.slice().sort((a, b) => a - b), cases: [], typed: true, spec: { t: 'table', id: 't|' + w.w, w: w.w, hide } };
 }
 
+// ---------- pronouns (mi / mně, ho / něj), svůj / jeho, numerals with case: hand-written sentences ----------
+function genPron(focus) {
+  let list = PR.ITEMS.map((_, i) => i);
+  if (focus) { const f = list.filter(i => PR.ITEMS[i][5] === focus); if (f.length >= 5) list = f; }
+  let k = null;
+  for (let t = 0; t < 30 && k == null; t++) { const x = pick(list); if (!qs.recent.has('n' + x)) k = x; }
+  return pronItem(k ?? pick(list));
+}
+function pronItem(i) {
+  qs?.recent.add('n' + i);
+  const [s, a, w, ru, rule, c, hint] = PR.ITEMS[i];
+  const [before, after] = s.split('___');
+  const accept = a.split('|');
+  return choiceItem({ t: 'pron', i, before, after, ru, rule, hint: hint || '', topic: PR.topicOf(rule), ans: accept[0], full: before + accept[0] + after,
+    accept: new Set(accept.map(x => x.toLowerCase())), cases: c ? [c] : [], spec: { t: 'pron', id: 'n|' + s, s } }, accept[0], shuffle(w.split('|')));
+}
+
 // ---------- government: verbs, adjectives, nouns and bookish phrases with their case ----------
 const valKey = v => v[0] + '|' + v[1];
 const govCase = g => +(g.match(/\+(\d)/) || [])[1] || 0;
@@ -678,6 +696,7 @@ function errItem(sp) {
   if (sp.t === 'table') { const w = word(sp.w, 'noun'); return w && w.f ? tableItem(w, sp.hide) : null; }
   if (sp.t === 'gov') { const k = VAL.findIndex(v => valKey(v) === sp.key); return k < 0 ? null : govItem(k, sp.m); }
   if (sp.t === 'verb') { const w = word(sp.w, 'verb'); return w && w.f ? verbItem(w, sp.kind, sp.i) : null; }
+  if (sp.t === 'pron') { const i = PR.ITEMS.findIndex(x => x[0] === sp.s); return i < 0 ? null : pronItem(i); }
   if (sp.t === 'fix') { const k = clozeByKey.get(sp.key); return k == null ? null : fixItem(k); }
   if (sp.t === 'build') { const k = clozeByKey.get(sp.key); return k == null ? null : buildItem(k); }
   return null;
@@ -733,6 +752,7 @@ function describeQ(q) {
   }
   if (q.t === 'fix') return `Найди ошибку: «${q.parts.map(x => x.w || x.s).join('')}». Ошибка: ${q.bad} → правильно ${q.b.ans} — ${q.cases.map(cs).join(' или ')}.${q.b.ru ? ` Перевод: ${q.b.ru}` : ''}`;
   if (q.t === 'build') return `Собрать предложение по переводу «${q.ru}». Правильно: ${q.sent}`;
+  if (q.t === 'pron') return `${PR.TOPICS[q.topic]}: «${q.before}___${q.after}»${q.hint ? ` (${q.hint})` : ''}. Правильно: ${q.ans}. Перевод: ${q.ru}`;
   if (q.t === 'tf') return `Верно ли написано: «${tfText(q)}»? ${q.correct === 0 ? 'Да, верно.' : `Нет: правильно ${q.b.ans}.`} ` + describeQ(q.b);
   if (q.t === 'prep') return `Падеж после предлога: ${q.p} + ?${q.ctx ? ` (${q.ctx})` : ''}. Правильно: ${cs(q.cases[0])}`;
   if (q.t === 'cons') return `Словосочетание: ${q.p} + ${W[q.adj].w} ${W[q.noun].w}${q.num === 'p' ? ', мн. ч.' : ''} (${q.ruHint}; ${q.hint}). Правильно: ${q.ans}`;
@@ -813,7 +833,7 @@ function migrateMisses() {
 }
 
 // ---------- game: survival (3 lives, a clock on every question) and blitz (60 seconds) ----------
-const GAME_MIX = [['word', 0.28], ['cloze', 0.18], ['fix', 0.1], ['gov', 0.14], ['verb', 0.14], ['cons', 0.1], ['prep', 0.06]];
+const GAME_MIX = [['word', 0.28], ['cloze', 0.18], ['fix', 0.1], ['gov', 0.14], ['verb', 0.12], ['cons', 0.1], ['prep', 0.06], ['pron', 0.08]];
 const BLITZ_MS = 60e3;
 const GAME_MS = { blitz: 60e3, tf: 60e3, pairs: 90e3 };
 const GAME_NAME = { survival: 'Выживание', blitz: 'Блиц', tf: 'Верно или ошибка', pairs: 'Пары' };
@@ -1102,8 +1122,8 @@ function renderMatch(q) {
   return `<div class="hint">Соедини пары</div><div class="match"><div>${q.ids.map(id => cell('l', id)).join('')}</div><div>${q.right.map(id => cell('r', id)).join('')}</div></div>`;
 }
 // mock exam: a fixed mix of everything, typed answers, no hints until the end
-const EXAM_PLAN = [['word', 6], ['cloze', 7], ['gov', 4], ['verb', 4], ['prep', 3], ['fix', 3], ['build', 3]];
-const EXAM_PART = { word: 'Лексика', cloze: 'Падежи в предложении', gov: 'Управление', verb: 'Глаголы', prep: 'Предлоги', fix: 'Поиск ошибок', build: 'Порядок слов' };
+const EXAM_PLAN = [['word', 6], ['cloze', 7], ['gov', 4], ['verb', 4], ['pron', 4], ['prep', 3], ['fix', 3], ['build', 3]];
+const EXAM_PART = { word: 'Лексика', cloze: 'Падежи в предложении', gov: 'Управление', verb: 'Глаголы', prep: 'Предлоги', fix: 'Поиск ошибок', build: 'Порядок слов', pron: 'Местоимения и числа' };
 function examResult() {
   const by = {};
   for (const { q, ok } of qs.log) { const t = q.t === 'tf' ? q.b.t : q.t; const x = by[t] ||= [0, 0]; x[1]++; if (ok) x[0]++; }
@@ -1122,7 +1142,7 @@ function examResult() {
     <button class="btn-primary btn-wide" data-act="errs-start">Разобрать ошибки сейчас</button>`;
 }
 
-const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem };
+const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem, pron: genPron };
 const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word' && q.t !== 'fix' && q.t !== 'tf';
 
 // Exercises use only words the user studies or very frequent ones, in sentences without rare words.
@@ -1197,13 +1217,13 @@ function genNext() {
     return GEN[weighted(GAME_MIX.map(x => x[0]), GAME_MIX.map(x => x[1]))]();
   }
   // every fourth question or so: a mistake whose repeat is due
-  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb', 'fix'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov', 'fix', 'build'] : [mode];
+  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb', 'fix', 'pron'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron'] : [mode];
   if (Math.random() < 0.25) { const it = dueErrItem(types); if (it && (!focus || !it.cases.length || it.cases.includes(focus))) return it; }
   if (kind === 'lazy') {
     const t = weighted(LAZY_MIX.map(x => x[0]), LAZY_MIX.map(x => x[1]));
     return GEN[t]();
   }
-  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov', 'fix', 'build'], [0.35, 0.22, 0.08, 0.13, 0.12, 0.1])](focus);
+  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov', 'fix', 'build', 'pron'], [0.3, 0.18, 0.07, 0.12, 0.1, 0.08, 0.15])](focus);
   return GEN[mode](focus);
 }
 function nextQ() {
@@ -1414,6 +1434,8 @@ function mineHtml(q) {
     else if (fi === 7) why = 'это повелительное наклонение (приказ)';
   } else if (q.t === 'gov' && q.mode === 'fill') {
     why = `${q.head} требует ${govLabel(q.gov)}`;
+  } else if (q.t === 'pron') {
+    why = PR.FORM_INFO[my.toLowerCase()] || '';
   } else if (q.t === 'word') {
     const x = W.find(v => v.ru === my || v.w === my);
     if (x) why = `${x.w} — ${x.ru}`;
@@ -1463,6 +1485,12 @@ function partsOf(q) {
     const n = valNote(q.head, q.gov);
     if (n) steps.push(['Сравни с русским', esc(n)]);
     steps.push(['Пример', `${esc(q.full)}${speakBtn(q.full)}`]);
+  } else if (q.t === 'pron') {
+    h += ` · <b>${esc(q.ans)}</b>`;
+    const alt = [...q.accept].filter(x => x !== q.ans.toLowerCase());
+    if (alt.length) h += `<div class="small">тоже верно: ${esc(alt.join(', '))}</div>`;
+    steps.push(['Правило', PR.RULES[q.rule]]);
+    steps.push(['Целиком', `${esc(q.full)}${speakBtn(q.full)}<div class="small muted">${esc(q.ru)}</div>`]);
   } else if (q.t === 'verb') {
     h += ` · <b>${esc(q.ans)}</b>`;
     steps.push([{ conj: 'Все формы', past: 'Прошедшее', asp: 'Вид', fut: 'Будущее' }[q.kind], verbWhyHtml(q)]);
@@ -1563,6 +1591,12 @@ function renderQuiz() {
         <div class="hint"><b>${esc(q.head)}</b> — ${esc(q.ru)}</div>`;
     }
     h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'pron') {
+    const ok = q.answered === q.correct;
+    const gap = q.answered === null ? '<span class="gap">___</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
+    h += `<div class="hint">${esc(PR.TOPICS[q.topic])}: вставь форму</div><div class="sent">${esc(q.before)}${gap}${esc(q.after)}</div>
+      <div class="hint">${q.hint ? `<b>${esc(q.hint)}</b> · ` : ''}${esc(q.ru)}</div>`;
+    h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
   } else if (q.t === 'verb') {
     const title = { conj: 'Спряжение', past: 'Прошедшее время', asp: 'Видовая пара', fut: 'Будущее время' }[q.kind];
     h += `<div class="hint">${title}</div><div class="prompt">${esc(q.prompt)}</div><div class="hint">${esc(q.hint)}</div>`;
@@ -1639,6 +1673,7 @@ function renderQuizDone() {
       if (q.t === 'fix') return `<li><span class="w">${esc(q.bad)} → ${esc(q.b.ans)}</span><span class="r">${esc(q.b.sent)}</span></li>`;
       if (q.t === 'tf') return `<li><span class="w">${esc(tfText(q))}</span><span class="r">${q.correct === 0 ? 'было верно' : 'правильно: ' + esc(q.b.ans)}</span></li>`;
       if (q.t === 'build') return `<li><span class="w">${esc(q.sent)}</span><span class="r">${esc(q.ru)}</span></li>`;
+      if (q.t === 'pron') return `<li><span class="w">${esc(q.full)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'match') return `<li><span class="w">${q.ids.filter(id => q.miss.has(id)).map(id => esc(W[id].w)).join(', ')}</span><span class="r">${q.ids.filter(id => q.miss.has(id)).map(id => esc(firstRu(W[id]))).join(', ')}</span></li>`;
       if (q.t === 'table') { const w = W[q.w]; return `<li><span class="w">${esc(w.w)}</span><span class="r">${esc(q.spec.hide.map(i => `${(i % 7) + 1}. ${i < 7 ? 'ед.' : 'мн.'} ${w.f[i]}`).join(' · '))}</span></li>`; }
       return `<li><span class="w">${esc(q.ans)}</span><span class="r">${esc(q.cases.map(c => c + '. pád').join(' / '))}</span></li>`;
@@ -1841,6 +1876,7 @@ function renderCases() {
     ${mode('gov', C.gov, 'Ⓡ', 'Управление', `zabývat se + 7… · ${VAL.length}`)}
     ${mode('verb', C.verb, '⇄', 'Глаголы', 'вид, лица, время')}
     ${mode('cloze', C.cases, '“”', 'Предложения', 'вставь форму')}
+    ${mode('pron', C.verb, '👥', 'Местоимения и числа', 'mi / mně, svůj, pět studentů')}
     ${mode('cons', C.cases, '＋', 'Конструктор', 'v + nový dům')}
     ${mode('table', C.cases, '▦', 'Склонение', 'таблица, ввод')}
     ${mode('prep', C.cases, '→', 'Предлоги', 'какой падеж')}
@@ -1859,7 +1895,7 @@ function renderLazyStart() {
 // reference
 let refTab = 'cases', refQuery = '';
 function renderRef() {
-  const tabs = [['cases', 'Падежи'], ['preps', 'Предлоги'], ['gov', 'Управление'], ['nouns', 'Склонения'], ['adj', 'Прилаг.'], ['phr', 'Связки'], ['dict', 'Словарь']];
+  const tabs = [['cases', 'Падежи'], ['preps', 'Предлоги'], ['gov', 'Управление'], ['nouns', 'Склонения'], ['adj', 'Прилаг.'], ['pron', 'Местоим.'], ['phr', 'Связки'], ['dict', 'Словарь']];
   let h = `<h1>Справка</h1><div class="chips">${tabs.map(([k, t]) => `<button class="${refTab === k ? 'on' : ''}" data-act="ref" data-t="${k}">${t}</button>`).join('')}</div>`;
   if (refTab === 'cases') {
     const zena = W.find(w => w.w === 'žena'), hrad = W.find(w => w.w === 'hrad');
@@ -1888,6 +1924,21 @@ function renderRef() {
   } else if (refTab === 'adj') {
     h += `<h2>mladý — твёрдый тип</h2>${adjTable({ w: 'mladý', a: 'h', np: 'mladí' })}<h2>jarní — мягкий тип</h2>${adjTable({ w: 'jarní', a: 's' })}
       <p class="small muted">Мн. ч. м. р. одуш. в 1. п.: -ý → -í с чередованием: velký → velcí, dobrý → dobří, český → čeští, drahý → drazí, tichý → tiší.</p>`;
+  } else if (refTab === 'pron') {
+    const row = r => `<tr>${r.map((x, i) => i ? `<td>${esc(x)}</td>` : `<th>${esc(x)}</th>`).join('')}</tr>`;
+    const tab = (head, rows) => `<table class="ptable"><tr>${head.map(x => `<th>${esc(x)}</th>`).join('')}</tr>${rows.map(row).join('')}</table>`;
+    h += `<h2>Личные</h2><p class="small muted">краткая / полная / после предлога (n-)</p>` +
+      tab(['', 'já', 'ty', 'on, ono', 'ona'], [['1.', 'já', 'ty', 'on, ono', 'ona'], ['2.', 'mě (mne)', 'tě / tebe', 'ho / jeho / něj, něho', 'jí / ní'],
+        ['3.', 'mi / mně', 'ti / tobě', 'mu / jemu / němu', 'jí / ní'], ['4.', 'mě (mne)', 'tě / tebe', 'ho / jeho / něj, něho (ono: je / ně)', 'ji / ni'],
+        ['6.', 'mně', 'tobě', 'něm', 'ní'], ['7.', 'mnou', 'tebou', 'jím / ním', 'jí / ní']]) +
+      tab(['', 'my', 'vy', 'oni, ony, ona', 'sebe'], [['1.', 'my', 'vy', 'oni', '—'], ['2.', 'nás', 'vás', 'jich / nich', 'sebe'], ['3.', 'nám', 'vám', 'jim / nim', 'si / sobě'],
+        ['4.', 'nás', 'vás', 'je / ně', 'se / sebe'], ['6.', 'nás', 'vás', 'nich', 'sobě'], ['7.', 'námi', 'vámi', 'jimi / nimi', 'sebou']]) +
+      `<p class="small">${PR.RULES.short}</p><p class="small">${PR.RULES.prep}</p><p class="small">${PR.RULES.mne}</p>
+      <h2>svůj / jeho</h2><p class="small">${PR.RULES.svuj}</p><p class="small">${PR.RULES.jeji}</p>
+      <h2>Числительные</h2>` +
+      tab(['', 'dva / dvě', 'tři', 'čtyři', 'pět'], [['1./4.', 'dva / dvě', 'tři', 'čtyři', 'pět'], ['2.', 'dvou', 'tří', 'čtyř', 'pěti'], ['3.', 'dvěma', 'třem', 'čtyřem', 'pěti'],
+        ['6.', 'dvou', 'třech', 'čtyřech', 'pěti'], ['7.', 'dvěma', 'třemi', 'čtyřmi', 'pěti']]) +
+      `<p class="small">${PR.RULES.num24}</p><p class="small">${PR.RULES.num5}</p><p class="small">${PR.RULES.num5v}</p><p class="small">${PR.RULES.dvadve}</p>`;
   } else if (refTab === 'phr') {
     h += `<p class="small muted">Связки для письменной части экзамена.</p><ul class="list">` + PHR.map(([c, r, n]) =>
       `<li><span class="w">${esc(c)}</span><span class="r">${esc(r)}${n ? `<br><span class="small">${esc(n)}</span>` : ''}</span></li>`).join('') + '</ul>';
