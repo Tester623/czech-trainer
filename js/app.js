@@ -358,7 +358,7 @@ function undoWord() {
 
 // ---------- quiz engine (lazy mode, cases, placement) ----------
 let qs = null;
-const LAZY_MIX = [['word', 0.45], ['cloze', 0.25], ['prep', 0.08], ['gov', 0.12], ['verb', 0.1]];
+const LAZY_MIX = [['word', 0.4], ['cloze', 0.18], ['fix', 0.08], ['tf', 0.07], ['prep', 0.06], ['gov', 0.11], ['verb', 0.1]];
 
 function learnedIds() {
   return Object.keys(S.cards).filter(k => k[0] === 'r' && S.cards[k].s !== undefined).map(k => +k.slice(1));
@@ -429,7 +429,8 @@ function clozeOptions(cl, ans) {
   return { wrong: [...first, ...rest].slice(0, 3).map(x => capLike(x, ans)), accept: exclude };
 }
 const clozeKey = k => SENT[CLOZE[k].s][0] + '|' + CLOZE[k].a;
-function genCloze(focus) {
+function genCloze(focus) { return clozeItem(pickCloze(focus)); }
+function pickCloze(focus) {
   let k = null;
   const c = focus || weighted([2, 3, 4, 6, 7], caseWeights([2, 3, 4, 6, 7]));
   const list = clozePool(c);
@@ -440,7 +441,7 @@ function genCloze(focus) {
     if (CLOZE[x].c.length === 1) break;
   }
   if (k == null) k = pick(list);           // everything was used recently: allow a repeat
-  return clozeItem(k);
+  return k;
 }
 function clozeItem(k) {
   qs?.recent.add('c' + k);
@@ -648,6 +649,8 @@ function errItem(sp) {
   if (sp.t === 'table') { const w = word(sp.w, 'noun'); return w && w.f ? tableItem(w, sp.hide) : null; }
   if (sp.t === 'gov') { const k = VAL.findIndex(v => valKey(v) === sp.key); return k < 0 ? null : govItem(k, sp.m); }
   if (sp.t === 'verb') { const w = word(sp.w, 'verb'); return w && w.f ? verbItem(w, sp.kind, sp.i) : null; }
+  if (sp.t === 'fix') { const k = clozeByKey.get(sp.key); return k == null ? null : fixItem(k); }
+  if (sp.t === 'build') { const k = clozeByKey.get(sp.key); return k == null ? null : buildItem(k); }
   return null;
 }
 function noteErr(q, ok) {
@@ -698,6 +701,9 @@ function describeQ(q) {
     const title = { conj: 'спряжение', past: 'прошедшее время', asp: 'видовая пара', fut: 'будущее время' }[q.kind];
     return `Глагол, ${title}: ${q.prompt} (${q.hint}). Правильно: ${q.ans}. ${q.note}`;
   }
+  if (q.t === 'fix') return `Найди ошибку: «${q.parts.map(x => x.w || x.s).join('')}». Ошибка: ${q.bad} → правильно ${q.b.ans} — ${q.cases.map(cs).join(' или ')}.${q.b.ru ? ` Перевод: ${q.b.ru}` : ''}`;
+  if (q.t === 'build') return `Собрать предложение по переводу «${q.ru}». Правильно: ${q.sent}`;
+  if (q.t === 'tf') return `Верно ли написано: «${tfText(q)}»? ${q.correct === 0 ? 'Да, верно.' : `Нет: правильно ${q.b.ans}.`} ` + describeQ(q.b);
   if (q.t === 'prep') return `Падеж после предлога: ${q.p} + ?${q.ctx ? ` (${q.ctx})` : ''}. Правильно: ${cs(q.cases[0])}`;
   if (q.t === 'cons') return `Словосочетание: ${q.p} + ${W[q.adj].w} ${W[q.noun].w}${q.num === 'p' ? ', мн. ч.' : ''} (${q.ruHint}; ${q.hint}). Правильно: ${q.ans}`;
   if (q.t === 'table') {
@@ -777,13 +783,16 @@ function migrateMisses() {
 }
 
 // ---------- game: survival (3 lives, a clock on every question) and blitz (60 seconds) ----------
-const GAME_MIX = [['word', 0.3], ['cloze', 0.22], ['gov', 0.15], ['verb', 0.15], ['cons', 0.1], ['prep', 0.08]];
+const GAME_MIX = [['word', 0.28], ['cloze', 0.18], ['fix', 0.1], ['gov', 0.14], ['verb', 0.14], ['cons', 0.1], ['prep', 0.06]];
 const BLITZ_MS = 60e3;
+const GAME_MS = { blitz: 60e3, tf: 60e3, pairs: 90e3 };
+const GAME_NAME = { survival: 'Выживание', blitz: 'Блиц', tf: 'Верно или ошибка', pairs: 'Пары' };
+const timed = g => !!GAME_MS[g.mode];
 let gameTick = null;
 const qLimit = g => Math.max(5, 14 - g.level) * 1000;          // survival: less time on every level
 function gameOver() {
   const g = qs && qs.game;
-  return !!g && (g.lives <= 0 || (g.mode === 'blitz' && Date.now() >= g.end));
+  return !!g && (g.lives <= 0 || (timed(g) && Date.now() >= g.end));
 }
 function armTimer() {
   const g = qs.game, q = qs.cur;
@@ -793,9 +802,9 @@ function armTimer() {
     if (!qs || !qs.game || route.split('/')[0] !== 'game') { clearInterval(gameTick); return; }
     const now = Date.now(), cur = qs.cur;
     const bar = $('.gtimer i');
-    if (g.mode === 'blitz') {
+    if (timed(g)) {
       const left = Math.max(0, g.end - now);
-      if (bar) bar.style.width = (100 * left / BLITZ_MS) + '%';
+      if (bar) bar.style.width = Math.min(100, 100 * left / GAME_MS[g.mode]) + '%';
       const sec = $('.gclock'); if (sec) sec.textContent = Math.ceil(left / 1000) + ' с';
       if (!left) { clearInterval(gameTick); nextQ(); }
       return;
@@ -816,17 +825,18 @@ function gameAnswer(q, ok) {
     if (g.right % 8 === 0) {
       g.level++; q.levelUp = true;
       if (g.mode === 'survival' && g.lives < 3) { g.lives++; q.lifeUp = true; }
-      if (g.mode === 'blitz') g.end += 5000;
+      if (timed(g)) g.end += 5000;
     }
     render();
     setTimeout(() => { if (qs && qs.cur === q) nextQ(); }, q.levelUp ? 1100 : 550);
   } else {
     g.combo = 0;
     if (g.mode === 'survival') g.lives--; else g.end -= 3000;
+    if (q.t === 'tf') q.fx = true;
     render();
     $('.card.q')?.classList.add('shake');
     // blitz keeps its pace; survival stops to show why
-    if (g.mode === 'blitz') setTimeout(() => { if (qs && qs.cur === q) nextQ(); }, 1300);
+    if (timed(g)) setTimeout(() => { if (qs && qs.cur === q) nextQ(); }, q.t === 'tf' || q.t === 'fix' ? 2200 : 1300);
   }
 }
 function finishGame() {
@@ -849,17 +859,19 @@ function gameTop() {
   return `<div class="ghud"><button class="icon-btn" data-act="quit" aria-label="Выйти">✕</button>${hearts}
       <span class="combo${mult > 1 ? ' hot' : ''}">${g.combo ? `серия ${g.combo}${mult > 1 ? ` · ×${mult}` : ''}` : ''}</span>
       <span class="spacer"></span><span class="glvl">ур. ${g.level}</span><b class="gscore">${g.score}</b></div>
-    <div class="gtimer"><i style="width:${g.mode === 'blitz' ? 100 * Math.max(0, g.end - Date.now()) / BLITZ_MS : q && q.answered === null ? 100 : 0}%"></i></div>
+    <div class="gtimer"><i style="width:${timed(g) ? Math.min(100, 100 * Math.max(0, g.end - Date.now()) / GAME_MS[g.mode]) : q && q.answered === null ? 100 : 0}%"></i></div>
     ${q && q.gain ? `<div class="gain">+${q.gain}${q.levelUp ? ` · уровень ${g.level}!${q.lifeUp ? ' ♥+1' : ''}` : ''}</div>` : ''}`;
 }
 function renderGameStart() {
   const best = S.game?.best || {};
-  const card = (m, ico, title, sub) => `<div class="tile tap wide game-tile" style="--c:${m === 'survival' ? '#10b981' : '#f43f5e'}" data-act="game-start" data-g="${m}">
+  const card = (m, ico, title, sub) => `<div class="tile tap wide game-tile" style="--c:${({ survival: '#10b981', blitz: '#f43f5e', tf: '#8b5cf6', pairs: '#0ea5e9' })[m]}" data-act="game-start" data-g="${m}">
     <div class="t-ico">${ico}</div><div class="t-txt"><b>${title}</b><span>${sub}</span></div><span class="t-chip">рекорд ${best[m] || 0}</span></div>`;
   view().innerHTML = `<h1>Игра</h1>
     <p class="muted small">Вопросы из всего сразу: слова, предложения, управление, глаголы, конструктор. Серия правильных ответов умножает очки, каждые 8 верных — новый уровень. Ошибки попадают в «Ошибки».</p>
     <div class="tiles">${card('survival', '♥', 'Выживание', '3 жизни, таймер на каждый вопрос — с каждым уровнем быстрее')}
-    ${card('blitz', '⚡', 'Блиц', '60 секунд: сколько успеешь. Ошибка −3 с, новый уровень +5 с')}</div>
+    ${card('blitz', '⚡', 'Блиц', '60 секунд: сколько успеешь. Ошибка −3 с, новый уровень +5 с')}
+    ${card('tf', '✓✗', 'Верно или ошибка', '60 секунд: правильно ли написано? Тапай «верно» или «ошибка» — учит замечать ошибки')}
+    ${card('pairs', '🔗', 'Пары', '90 секунд: соединяй чешские слова с переводом, 5 пар на доску')}</div>
     <div class="card"><div class="row"><b>Уровень ${levelInfo().n}</b><span class="spacer"></span><span class="small muted">${S.xp || 0} XP · игр сыграно: ${S.game?.played || 0}</span></div>
     <div class="xpbar"><i style="width:${levelInfo().p * 100}%"></i></div><p class="small muted">XP дают все правильные ответы в приложении, в игре — ещё и очки / 10.</p></div>`;
 }
@@ -871,8 +883,209 @@ function levelInfo() {
   return { n, xp, p: (xp - lo) / (hi - lo), toNext: hi - xp };
 }
 
-const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb };
-const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word';
+
+// ---------- drills that work best for an exam: find the error, true/false, build the sentence, pairs, mock exam ----------
+const WORD_RE = /[\p{L}\d]+(?:-[\p{L}\d]+)*/gu;
+const CLITIC = new Set(['jsem', 'jsi', 'jsme', 'jste', 'se', 'si', 'mi', 'ti', 'mu', 'ho', 'jí', 'ji', 'nám', 'vám', 'jim', 'bych', 'bys', 'by', 'bychom', 'byste']);
+function splitWords(text, out) {
+  for (const m of text.matchAll(/([\p{L}\d]+(?:-[\p{L}\d]+)*)|([^\p{L}\d]+)/gu)) out.push(m[1] ? { w: m[1] } : { s: m[2] });
+}
+// a correct sentence with one wrong form: tap the wrong word
+function genFix(focus) {
+  for (let t = 0; t < 8; t++) { const it = fixItem(pickCloze(focus)); if (it) return it; }
+  return genCloze(focus);
+}
+function fixItem(k) {
+  const b = clozeItem(k);
+  const wrong = b.options.filter((_, i) => i !== b.correct);
+  if (!wrong.length) return null;
+  const bad = wrong[0];
+  const cl = CLOZE[k];
+  const parts = [];
+  splitWords(b.sent.slice(0, cl.a), parts);
+  const gi = parts.length;
+  parts.push({ w: bad, gap: true });
+  splitWords(b.sent.slice(cl.b), parts);
+  const idx = parts.map((x, i) => x.w ? i : -1).filter(i => i >= 0);
+  return { t: 'fix', k, b, bad, parts, idx, options: idx.map(i => parts[i].w), correct: idx.indexOf(gi), cases: b.cases, choiceOnly: true,
+    spec: { t: 'fix', id: 'x|' + clozeKey(k), key: clozeKey(k) } };
+}
+// right or wrong? half of them are right
+function genTf() {
+  const t = weighted(['cloze', 'cons', 'gov'], [0.6, 0.25, 0.15]);
+  let src = null;
+  if (t === 'cons') src = genCons();
+  else if (t === 'gov') { const g = genGov(); src = g.mode === 'fill' ? g : govItem(VAL.findIndex(v => valKey(v) === g.key), 'fill'); }
+  if (!src || !src.options || src.t === 'cloze' && !src.sent) src = genCloze();
+  return tfItem(src);
+}
+function tfItem(src) {
+  const wrong = src.options.filter((_, i) => i !== src.correct);
+  const right = !wrong.length || Math.random() < 0.5;
+  const shown = right ? src.ans : wrong[0];
+  return { t: 'tf', b: src, shown, options: ['Верно', 'Ошибка'], correct: right ? 0 : 1, cases: src.cases, spec: src.spec, choiceOnly: true };
+}
+function tfParts(q) {      // text before, the form shown, text after
+  const b = q.b;
+  if (b.t === 'cloze') { const cl = CLOZE[b.k]; return [b.sent.slice(0, cl.a), q.shown, b.sent.slice(cl.b)]; }
+  if (b.t === 'gov') return [b.before, q.shown, b.after];
+  return ['', q.shown, ''];
+}
+const tfText = q => tfParts(q).join('');
+// build the Czech sentence from tiles; one extra tile is a wrong form of the key word
+let buildCache = null;
+function buildPool() {
+  if (buildCache) return buildCache;
+  const ok = i => {
+    const cl = CLOZE[i], [sent, ru] = SENT[cl.s];
+    const n = (sent.match(WORD_RE) || []).length;
+    return ru && cl.c.length === 1 && n >= 3 && n <= 9 && (cl.m || (cl.d <= 5000 && rankPos[cl.w] < 3000)) && !/[,;:"„“()]/.test(sent);
+  };
+  return buildCache = CLOZE.map((_, i) => i).filter(ok);
+}
+function genBuild(focus) {
+  let list = buildPool();
+  if (focus) { const f = list.filter(i => CLOZE[i].c.includes(focus)); if (f.length) list = f; }
+  const mine = list.filter(i => familiar(CLOZE[i].w) || CLOZE[i].m);
+  if (mine.length > 30) list = mine;
+  let k = pick(list);
+  for (let t = 0; t < 30 && qs.recent.has('b' + k); t++) k = pick(list);
+  return buildItem(k);
+}
+function buildItem(k) {
+  qs?.recent.add('b' + k);
+  const cl = CLOZE[k], [sent, ru] = SENT[cl.s];
+  const words = sent.match(WORD_RE) || [];
+  const gi = (sent.slice(0, cl.a).match(WORD_RE) || []).length;
+  const low = words.map((w, i) => i === 0 && !(byWord.get(w) && /^\p{Lu}/u.test(byWord.get(w).w)) ? w[0].toLowerCase() + w.slice(1) : w);
+  const { wrong } = clozeOptions(cl, words[gi]);
+  const extra = wrong.length ? [wrong[0][0].toLowerCase() + wrong[0].slice(1)] : [];
+  const tiles = shuffle([...low.map(w => ({ w, real: true })), ...extra.map(w => ({ w, real: false }))]);
+  return { t: 'build', k, sent, ru, words: low, gi, tiles, picked: [], end: (sent.match(/[.!?…]+$/) || ['.'])[0], cases: cl.c, w: cl.w,
+    options: null, correct: 0, spec: { t: 'build', id: 'b|' + clozeKey(k), key: clozeKey(k) } };
+}
+function buildTap(i) {
+  const q = qs?.cur;
+  if (!q || q.t !== 'build' || q.answered !== null || q.picked.includes(i)) return;
+  q.picked.push(i);
+  if (q.picked.length === q.words.length) return checkBuild(q);
+  render();
+}
+function buildUntap(i) {
+  const q = qs?.cur;
+  if (!q || q.answered !== null) return;
+  q.picked = q.picked.filter(x => x !== i);
+  render();
+}
+function checkBuild(q) {
+  const got = q.picked.map(i => q.tiles[i].w.toLowerCase()), want = q.words.map(w => w.toLowerCase());
+  const exact = got.join(' ') === want.join(' ');
+  const same = [...got].sort().join(' ') === [...want].sort().join(' ');
+  const clOk = want.every((w, i) => !CLITIC.has(w) || got[i] === w);
+  q.wrongForm = q.picked.some(i => !q.tiles[i].real);
+  let ok = exact;
+  if (!exact && same && clOk) { ok = true; q.alt = true; q.note = 'Слова верные, порядок другой. В чешском он свободнее русского, но сравни с оригиналом.'; }
+  else if (!exact && same) q.note = 'Слова верные, но <b>se, si, jsem, jsi, mi, ti, mu, ho…</b> в чешском стоят на <b>втором месте</b> в предложении: «Včera <b>jsem</b> ho viděl», «Jmenuju <b>se</b> Petr».';
+  else if (q.wrongForm) { const bad = q.tiles[q.picked.find(i => !q.tiles[i].real)].w; q.note = `Лишняя плитка: <b class="strike">${esc(bad)}</b> — нужна форма <b>${esc(q.words[q.gi])}</b>.`; }
+  q.answered = ok ? 0 : -1;
+  q.userAns = got.join(' ');
+  record(q, ok);
+  if (qs.mode === 'exam') return nextQ();
+  if (qs.game) return gameAnswer(q, ok);
+  render();
+}
+function renderBuild(q) {
+  const placed = q.picked.map(i => `<button class="tl on" data-act="untile" data-i="${i}">${esc(q.tiles[i].w)}</button>`).join('');
+  let h = `<div class="hint">Собери по-чешски</div><div class="prompt ru-prompt">${esc(q.ru)}</div>
+    <div class="build-line${q.answered === null ? '' : q.answered === 0 ? ' ok' : ' bad'}">${placed || '<span class="muted small">тапай слова по порядку</span>'}${q.picked.length ? `<span class="end">${esc(q.end)}</span>` : ''}</div>`;
+  if (q.answered === null) {
+    h += `<div class="tiles-pool">${q.tiles.map((t, i) => `<button class="tl${q.picked.includes(i) ? ' used' : ''}" data-act="tile" data-i="${i}"${q.picked.includes(i) ? ' disabled' : ''}>${esc(t.w)}</button>`).join('')}</div>
+      <p class="small muted">Слов в предложении: ${q.words.length}. Одна плитка лишняя — неверная форма.</p>`;
+  }
+  return h;
+}
+// pairs: five Czech words and their translations
+function matchItem() {
+  const now = Date.now();
+  const learned = learnedIds();
+  const due = shuffle(learned.filter(id => S.cards['r' + id].due <= now));
+  const pool = learned.length >= 20 ? shuffle(learned) : byRank.slice(0, 1500).filter(() => Math.random() < 0.05);
+  const ids = [], seen = new Set();
+  for (const id of [...due, ...pool, ...shuffle(byRank.slice(0, 2000))]) {
+    const w = W[id], ru = firstRu(w);
+    if (ids.length >= 5) break;
+    if (!ru || seen.has(ru) || seen.has(w.w) || qs.recent.has('w' + id) || w.ru.length > 60) continue;
+    seen.add(ru); seen.add(w.w); ids.push(id); qs.recent.add('w' + id);
+  }
+  return { t: 'match', ids, right: shuffle([...ids]), sel: null, done: new Set(), miss: new Set(), bad: null, cases: [], options: null, correct: 0 };
+}
+function matchTap(side, id) {
+  const q = qs?.cur;
+  if (!q || q.t !== 'match' || q.answered !== null || q.done.has(id)) return;
+  q.bad = null;
+  if (!q.sel || q.sel.side === side) { q.sel = { side, id }; return render(); }
+  const other = q.sel; q.sel = null;
+  if (other.id === id) {
+    q.done.add(id);
+    if (qs.game) { const g = qs.game; g.combo++; g.maxCombo = Math.max(g.maxCombo, g.combo); g.score += 5 * Math.min(4, 1 + Math.floor(g.combo / 4)); }
+  } else {
+    q.miss.add(side === 'l' ? id : other.id);
+    q.bad = [other, { side, id }];
+    if (qs.game) { qs.game.combo = 0; qs.game.end -= 2000; }
+  }
+  if (q.done.size < q.ids.length) return render();
+  // board cleared: every word counts as a review, right if it was matched on the first try
+  q.answered = q.miss.size ? -1 : 0;
+  for (const wid of q.ids) {
+    const ok = !q.miss.has(wid);
+    record({ t: 'word', id: wid, dir: 'cs', cases: [], options: [W[wid].ru], correct: 0, answered: ok ? 0 : -1, userAns: ok ? '' : '(не та пара)' }, ok);
+  }
+  if (qs.game) {
+    const g = qs.game;
+    g.right += q.ids.length - q.miss.size;
+    if (!q.miss.size) g.score += 20;
+    g.level++; g.end += 4000;
+    q.gain = q.miss.size ? 0 : 20; q.levelUp = true;
+    render();
+    setTimeout(() => { if (qs && qs.cur === q) nextQ(); }, 500);
+    return;
+  }
+  render();
+}
+function renderMatch(q) {
+  const cell = (side, id) => {
+    const txt = side === 'l' ? W[id].w : firstRu(W[id]);
+    let cls = 'mt';
+    if (q.done.has(id)) cls += ' done';
+    else if (q.sel && q.sel.side === side && q.sel.id === id) cls += ' sel';
+    else if (q.bad && q.bad.some(b => b.side === side && b.id === id)) cls += ' bad shake';
+    return `<button class="${cls}" data-act="mt" data-s="${side}" data-id="${id}"${q.done.has(id) ? ' disabled' : ''}>${esc(txt)}</button>`;
+  };
+  return `<div class="hint">Соедини пары</div><div class="match"><div>${q.ids.map(id => cell('l', id)).join('')}</div><div>${q.right.map(id => cell('r', id)).join('')}</div></div>`;
+}
+// mock exam: a fixed mix of everything, typed answers, no hints until the end
+const EXAM_PLAN = [['word', 6], ['cloze', 7], ['gov', 4], ['verb', 4], ['prep', 3], ['fix', 3], ['build', 3]];
+const EXAM_PART = { word: 'Лексика', cloze: 'Падежи в предложении', gov: 'Управление', verb: 'Глаголы', prep: 'Предлоги', fix: 'Поиск ошибок', build: 'Порядок слов' };
+function examResult() {
+  const by = {};
+  for (const { q, ok } of qs.log) { const t = q.t === 'tf' ? q.b.t : q.t; const x = by[t] ||= [0, 0]; x[1]++; if (ok) x[0]++; }
+  const pct = qs.n ? Math.round(100 * qs.ok / qs.n) : 0;
+  S.exams ||= [];
+  if (!qs.saved) { qs.saved = true; S.exams.push({ at: Date.now(), pct, by }); if (S.exams.length > 30) S.exams.shift(); save(); }
+  const verdict = pct >= 85 ? 'Отлично — уровень экзамена есть с запасом' : pct >= 70 ? 'Хорошо — на экзамене этого скорее хватит' : pct >= 55 ? 'На грани — подтяни слабые темы ниже' : 'Пока рано — начни со слабых тем';
+  const rows = Object.entries(by).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([t, [ok, n]]) => {
+    const p = Math.round(100 * ok / n);
+    return `<div class="hrow"><span>${esc(EXAM_PART[t] || t)}</span><div class="htrack"><i class="${p >= 80 ? 'good' : p >= 55 ? 'mid' : 'weak'}" style="width:${Math.max(3, p)}%"></i></div><b>${ok}/${n}</b></div>`;
+  }).join('');
+  const hist = S.exams.slice(-6, -1).map(e => `${new Date(e.at).toLocaleDateString('ru', { day: 'numeric', month: 'short' })}: ${e.pct}%`).join(' · ');
+  return `<div class="result"><div class="ring big-ring" style="--p:${pct / 100}"><b>${pct}%</b></div><h1>Пробный экзамен: ${qs.ok} из ${qs.n}</h1><p class="muted">${verdict}</p></div>
+    <div class="card"><b>По темам</b><div class="hbars">${rows}</div>${hist ? `<p class="small muted">Прошлые попытки: ${esc(hist)}</p>` : ''}
+    <p class="small muted">Все ошибки уже в «Ошибках» — там они с разбором. Оценка ориентировочная, не официальная.</p></div>
+    <button class="btn-primary btn-wide" data-act="errs-start">Разобрать ошибки сейчас</button>`;
+}
+
+const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem };
+const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word' && q.t !== 'fix' && q.t !== 'tf';
 
 // Exercises use only words the user studies or very frequent ones, in sentences without rare words.
 const familiar = id => !!S.cards['r' + id];
@@ -907,7 +1120,11 @@ function startQuiz(kind, opts = {}) {
     const g = opts.game;
     qs.mode = 'game'; qs.len = 100000; qs.auto = true; qs.typed = false;
     qs.game = { mode: g, lives: 3, score: 0, combo: 0, maxCombo: 0, level: 1, right: 0,
-      end: g === 'blitz' ? Date.now() + BLITZ_MS : 0, best: (S.game?.best || {})[g] || 0 };
+      end: GAME_MS[g] ? Date.now() + GAME_MS[g] : 0, best: (S.game?.best || {})[g] || 0 };
+  }
+  if (qs.mode === 'exam') {
+    qs.plan = shuffle(EXAM_PLAN.flatMap(([t, n]) => Array(n).fill(t)));
+    qs.len = qs.plan.length; qs.typed = true; qs.focus = null;
   }
   if (qs.mode === 'errs') {
     // due ones first; with nothing due, the closest ones early
@@ -931,18 +1148,24 @@ function genNext() {
     }
     return null;
   }
+  if (mode === 'exam') {
+    for (let t = 0; t < 5; t++) { const it = GEN[qs.plan[qs.i]](); if (it) return it; }
+    return genCloze();
+  }
+  if (kind === 'game' && qs.game.mode === 'tf') return genTf();
+  if (kind === 'game' && qs.game.mode === 'pairs') return matchItem();
   if (kind === 'game') {
     if (Math.random() < 0.15) { const it = dueErrItem(['cloze', 'prep', 'gov', 'verb', 'cons']); if (it) return it; }
     return GEN[weighted(GAME_MIX.map(x => x[0]), GAME_MIX.map(x => x[1]))]();
   }
   // every fourth question or so: a mistake whose repeat is due
-  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov'] : [mode];
+  const types = kind === 'lazy' ? ['cloze', 'prep', 'gov', 'verb', 'fix'] : mode === 'mix' ? ['cloze', 'cons', 'prep', 'gov', 'fix', 'build'] : [mode];
   if (Math.random() < 0.25) { const it = dueErrItem(types); if (it && (!focus || !it.cases.length || it.cases.includes(focus))) return it; }
   if (kind === 'lazy') {
     const t = weighted(LAZY_MIX.map(x => x[0]), LAZY_MIX.map(x => x[1]));
     return GEN[t]();
   }
-  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov'], [0.45, 0.3, 0.1, 0.15])](focus);
+  if (mode === 'mix') return GEN[weighted(['cloze', 'cons', 'prep', 'gov', 'fix', 'build'], [0.35, 0.22, 0.08, 0.13, 0.12, 0.1])](focus);
   return GEN[mode](focus);
 }
 function nextQ() {
@@ -955,7 +1178,7 @@ function nextQ() {
   qs.cur.typedOk = null;
   if (qs.game) armTimer();
   render();
-  if (qs.cur.t === 'table' || isTyped(qs.cur)) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
+  if (qs.cur.t === 'table' || (isTyped(qs.cur) && qs.cur.t !== 'fix')) setTimeout(() => $('input.cell, .typein input')?.focus(), 30);
 }
 function updateCase(c, ok) {
   const s = S.caseStat[c] ||= { ok: 0, n: 0 };
@@ -982,10 +1205,11 @@ function answerChoice(i) {
   const q = qs.cur;
   if (!q || q.answered !== null) return;
   q.answered = i;
-  q.userAns = q.options[i];
+  q.userAns = q.t === 'tf' ? `${q.options[i]} (было написано: ${q.shown})` : q.t === 'fix' ? `тапнул «${q.options[i]}»` : q.options[i];
   const ok = i === q.correct;
   record(q, ok);
   if (qs.game) return gameAnswer(q, ok);
+  if (qs.mode === 'exam') return nextQ();
   render();
   if (ok && qs.auto) setTimeout(() => { if (qs && qs.cur === q) nextQ(); }, 750);
 }
@@ -1000,6 +1224,7 @@ function answerTyped() {
   q.typed = val; q.userAns = val;
   q.near = !ok && [...q.accept].some(a => cz.stripDiacritics(a) === cz.stripDiacritics(val));
   record(q, ok);
+  if (qs.mode === 'exam') return nextQ();
   render();
 }
 function checkTable() {
@@ -1178,10 +1403,9 @@ function verbWhyHtml(q) {
   }
   return esc(q.note);
 }
-function explainHtml(q) {
-  if (q.answered === null) return '';
-  const ok = q.answered === q.correct;
-  let h = `<div class="explain"><span class="verdict ${ok ? 'ok' : 'bad'}">${ok ? 'Верно' : 'Неверно'}</span>`;
+// headline and numbered steps of the explanation for one question
+function partsOf(q) {
+  let h = '';
   const steps = [];
   if (q.t === 'cloze') {
     const c = q.cases[0], w = W[q.w];
@@ -1214,7 +1438,34 @@ function explainHtml(q) {
     const g = grammarLine(w);
     if (g) h += `<div class="small">${g}</div>`;
   }
-  h += mineHtml(q);
+  return { h, steps };
+}
+function explainHtml(q) {
+  if (q.answered === null || qs.mode === 'exam') return '';
+  const ok = q.answered === q.correct;
+  let h = `<div class="explain"><span class="verdict ${ok ? 'ok' : 'bad'}">${ok ? 'Верно' : 'Неверно'}</span>`;
+  let steps;
+  if (q.t === 'fix' || q.t === 'tf' || q.t === 'build') {
+    const base = q.t === 'build' ? (q.b ||= clozeItem(q.k)) : q.b;
+    const x = partsOf(base);
+    steps = x.steps;
+    if (q.t === 'fix') {
+      const picked = q.options[q.answered];
+      h += ` · ошибка в <b class="strike">${esc(q.bad)}</b> → <b>${esc(base.ans)}</b>`;
+      if (q.answered !== q.correct && picked) h += `<div class="mine">«${esc(picked)}» стоит правильно</div>`;
+    } else if (q.t === 'tf') {
+      h += q.correct === 0 ? ` · <b>${esc(base.ans)}</b> — написано правильно` : ` · не <b class="strike">${esc(q.shown)}</b>, а <b>${esc(base.ans)}</b>`;
+    } else {
+      h += q.note ? `<div class="small">${q.note}</div>` : '';
+      if (q.answered !== q.correct || q.alt) h += `<div class="ru">Оригинал: <b>${esc(q.sent)}</b>${speakBtn(q.sent)}</div>`;
+      steps = q.wrongForm ? steps : q.answered === q.correct ? steps.slice(0, 1) : [];
+    }
+    if (base.ru && q.t !== 'build') h += `<div class="ru">${esc(base.ru)}</div>`;
+  } else {
+    const x = partsOf(q);
+    h += x.h; steps = x.steps;
+    h += mineHtml(q);
+  }
   const shown = steps.filter(x => x[1]);
   if (shown.length) h += `<div class="why">${shown.map(([t, b], i) => `<div class="step"><span class="n">${i + 1}</span><div><div class="st">${esc(t)}</div>${b}</div></div>`).join('')}</div>`;
   h += '</div>';
@@ -1225,7 +1476,7 @@ function explainHtml(q) {
   if (qs.game) {
     if (ok) return '';
     if (q.timeout) h = h.replace('Неверно', 'Время вышло');
-    return qs.game.mode === 'blitz' ? '' : h + `<button class="btn-primary btn-wide" data-act="next">${qs.game.lives > 0 ? 'Дальше' : 'Итоги'} <kbd>↵</kbd></button>`;
+    return timed(qs.game) ? '' : h + `<button class="btn-primary btn-wide" data-act="next">${qs.game.lives > 0 ? 'Дальше' : 'Итоги'} <kbd>↵</kbd></button>`;
   }
   if (!ok || !qs.auto) h += `<button class="btn-primary btn-wide" data-act="next">Дальше <kbd>↵</kbd></button>`;
   return h;
@@ -1271,6 +1522,26 @@ function renderQuiz() {
     const title = { conj: 'Спряжение', past: 'Прошедшее время', asp: 'Видовая пара', fut: 'Будущее время' }[q.kind];
     h += `<div class="hint">${title}</div><div class="prompt">${esc(q.prompt)}</div><div class="hint">${esc(q.hint)}</div>`;
     h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'fix') {
+    h += `<div class="hint">Найди ошибку: тапни неверное слово</div><div class="sent fixs">${q.parts.map((x, j) => {
+      if (!x.w) return esc(x.s);
+      const i = q.idx.indexOf(j);
+      if (q.answered === null) return `<button class="tok" data-act="choose" data-i="${i}">${esc(x.w)}</button>`;
+      if (x.gap) return `<span class="tok bad strike">${esc(x.w)}</span> <span class="tok ok">${esc(q.b.ans)}</span>`;
+      return `<span class="tok${i === q.answered ? ' picked' : ''}">${esc(x.w)}</span>`;
+    }).join('')}</div>`;
+    if (q.answered === null && q.b.ru) h += `<div class="hint">${esc(q.b.ru)}</div>`;
+  } else if (q.t === 'tf') {
+    const [a, f, b] = tfParts(q), base = q.b;
+    const done = q.answered !== null;
+    const form = done && q.correct === 1 ? `<span class="gap bad strike">${esc(f)}</span> <span class="gap ok">${esc(base.ans)}</span>` : `<span class="gap${done ? ' ok' : ' shown'}">${esc(f)}</span>`;
+    h += `<div class="hint">Правильно ли написано?</div><div class="sent">${esc(a)}${form}${esc(b)}</div>`;
+    h += `<div class="hint">${base.t === 'cons' ? esc(base.ruHint) + ' · ' + esc(base.hint) : esc(base.ru || '')}</div>`;
+    h += `<div class="tf">${['✓ Верно', '✗ Ошибка'].map((t, i) => `<button class="${done ? (i === q.correct ? 'ok' : i === q.answered ? 'bad' : 'dim') : ''}" data-act="choose" data-i="${i}">${t}</button>`).join('')}</div>`;
+  } else if (q.t === 'build') {
+    h += renderBuild(q);
+  } else if (q.t === 'match') {
+    h += renderMatch(q);
   } else if (q.t === 'table') {
     return renderTableQ(q);
   }
@@ -1305,11 +1576,12 @@ function renderTableQ(q) {
 function renderQuizDone() {
   const mins = Math.max(1, Math.round((Date.now() - qs.started) / 60000));
   const pct = qs.n ? Math.round(100 * qs.ok / qs.n) : 0;
-  const wrong = qs.log.filter(x => !x.ok).slice(-8);
+  const wrong = qs.log.filter(x => !x.ok && x.q.t !== 'wordm').slice(qs.mode === 'exam' ? -40 : -8);
   let h = `<div class="result"><div class="ring big-ring" style="--p:${pct / 100}"><b>${pct}%</b></div><h1>${qs.ok} из ${qs.n} верно</h1><p class="muted">${mins} мин</p></div>`;
+  if (qs.mode === 'exam') h = examResult();
   if (qs.game) {
     const g = qs.game;
-    h = `<div class="result game-over"><div class="small muted">${g.mode === 'blitz' ? 'Блиц' : 'Выживание'} · игра окончена</div>
+    h = `<div class="result game-over"><div class="small muted">${GAME_NAME[g.mode]} · игра окончена</div>
       <div class="gbig">${g.score}</div>${g.record ? '<div class="record">🏆 Новый рекорд!</div>' : `<div class="muted small">рекорд ${S.game.best[g.mode] || 0}</div>`}
       <div class="gstats"><div><b>${g.right}</b><span>верно</span></div><div><b>${g.maxCombo}</b><span>лучшая серия</span></div><div><b>${g.level}</b><span>уровень</span></div><div><b>+${g.xp}</b><span>XP</span></div></div></div>`;
   }
@@ -1319,6 +1591,10 @@ function renderQuizDone() {
       if (q.t === 'prep') return `<li><span class="w">${esc(q.p)}</span><span class="r">${esc(cz.prepInfo(q.p))}</span></li>`;
       if (q.t === 'gov') return `<li><span class="w">${esc(q.head)} ${esc(govLabel(q.gov))}</span><span class="r">${esc(q.full)}</span></li>`;
       if (q.t === 'verb') return `<li><span class="w">${esc(q.prompt)} → ${esc(q.ans)}</span><span class="r">${esc(q.note)}</span></li>`;
+      if (q.t === 'fix') return `<li><span class="w">${esc(q.bad)} → ${esc(q.b.ans)}</span><span class="r">${esc(q.b.sent)}</span></li>`;
+      if (q.t === 'tf') return `<li><span class="w">${esc(tfText(q))}</span><span class="r">${q.correct === 0 ? 'было верно' : 'правильно: ' + esc(q.b.ans)}</span></li>`;
+      if (q.t === 'build') return `<li><span class="w">${esc(q.sent)}</span><span class="r">${esc(q.ru)}</span></li>`;
+      if (q.t === 'match') return `<li><span class="w">${q.ids.filter(id => q.miss.has(id)).map(id => esc(W[id].w)).join(', ')}</span><span class="r">${q.ids.filter(id => q.miss.has(id)).map(id => esc(firstRu(W[id]))).join(', ')}</span></li>`;
       if (q.t === 'table') { const w = W[q.w]; return `<li><span class="w">${esc(w.w)}</span><span class="r">${esc(q.spec.hide.map(i => `${(i % 7) + 1}. ${i < 7 ? 'ед.' : 'мн.'} ${w.f[i]}`).join(' · '))}</span></li>`; }
       return `<li><span class="w">${esc(q.ans)}</span><span class="r">${esc(q.cases.map(c => c + '. pád').join(' / '))}</span></li>`;
     }).join('') + '</ul>';
@@ -1522,7 +1798,10 @@ function renderCases() {
     ${mode('cloze', C.cases, '“”', 'Предложения', 'вставь форму')}
     ${mode('cons', C.cases, '＋', 'Конструктор', 'v + nový dům')}
     ${mode('table', C.cases, '▦', 'Склонение', 'таблица, ввод')}
-    ${mode('prep', C.cases, '→', 'Предлоги', 'какой падеж')}</div>`;
+    ${mode('prep', C.cases, '→', 'Предлоги', 'какой падеж')}
+    ${mode('fix', C.err, '🔍', 'Найди ошибку', 'тапни неверное слово')}
+    ${mode('build', C.gov, '🧩', 'Собери фразу', 'с русского, порядок слов')}
+    ${tile({ act: 'cases-start', m: 'exam', c: '#0f172a', ico: '🎓', title: 'Пробный экзамен', sub: `${EXAM_PLAN.reduce((a, x) => a + x[1], 0)} заданий без подсказок, ввод с клавиатуры, итог по темам`, chip: S.exams?.length ? `было ${S.exams[S.exams.length - 1].pct}%` : '', wide: true })}</div>`;
   h += `<div class="card"><b>Точность</b>${caseBars()}<p class="small muted">Задания чаще дают падежи, где ты ошибаешься.</p></div>`;
   view().innerHTML = h;
 }
@@ -1742,7 +2021,10 @@ const actions = {
   'round-share': () => shareText(sessionErrsText(), 'Мои ошибки в чешском'),
   'errs-start': () => { go('cases'); startQuiz('cases', { mode: 'errs', len: 20, typed: S.settings.caseMode === 'type' }); render(); },
   'lazy-start': d => { S.settings.lazyLen = +d.n; save(); startQuiz('lazy', { len: +d.n }); },
-  'cases-start': d => startQuiz('cases', { mode: d.m, focus: casesFocus, len: d.m === 'table' ? 6 : 20, typed: S.settings.caseMode === 'type' }),
+  'cases-start': d => startQuiz('cases', { mode: d.m, focus: casesFocus, len: d.m === 'table' ? 6 : d.m === 'build' ? 10 : 20, typed: S.settings.caseMode === 'type' }),
+  tile: d => buildTap(+d.i),
+  untile: d => buildUntap(+d.i),
+  mt: d => matchTap(d.s, +d.id),
   focus: d => { casesFocus = d.c ? +d.c : null; render(); },
   cmode: d => { S.settings.caseMode = d.m; save(); render(); },
   dia: d => {
