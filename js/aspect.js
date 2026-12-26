@@ -2,8 +2,8 @@
 // Item: [sentence with ___ (just ___ for a whole-sentence choice), right answers (|), wrong options (|), Russian, rule, case (unused, 0), hint]
 
 export const RULES = {
-  proc: '<b>Несовершенный вид</b> — процесс, длительность: celý večer jsem psal, dlouho jsem čekal. Совершенный здесь не подходит: он значит результат «написал, дождался».',
-  rep: '<b>Несовершенный вид</b> — повторение, привычка: každý den, často, obvykle, vždycky → piju, vstávám, pomáhal jsem.',
+  proc: '<b>Несовершенный вид</b> — процесс, длительность: celý večer jsem psal, dlouho jsem čekal. Совершенный здесь не подходит: он значит результат или один законченный раз: «написал, подождал».',
+  rep: '<b>Несовершенный вид</b> — повторение, привычка: každý den, často, obvykle, vždycky → piju, vstávám, pomáhal jsem. Совершенный в повторе бывает только в цепочке действий: Každé ráno si vypiju kávu a jdu do práce.',
   res: '<b>Совершенный вид</b> — одно законченное действие с результатом: napsal jsem dopis a poslal ho; konečně jsem našel práci; pomoz mi (один раз).',
   fut: 'Будущее: у <b>совершенного</b> вида — просто формы «настоящего»: udělám, pošlu, dodělám (= сделаю). <b>budu</b> + инфинитив — только с несовершенным: budu uklízet. «budu udělat» — ошибка.',
   now: 'Сейчас, в этот момент — только <b>несовершенный</b> вид: Co právě děláš? Форма совершенного вида (uděláš) означала бы будущее.',
@@ -13,7 +13,7 @@ export const RULES = {
   cond: 'Условное наклонение: форма на -l + <b>bych, bys, by, bychom, byste, by</b>: chtěl bych, mohl bys, rádi bychom. «by jsem», «jsem by» — ошибки; «bysme» — разговорное.',
   aby: '«Чтобы» = <b>aby</b> с лицом: abych, abys, aby, abychom, abyste + форма на -l: Řekla mi, abych přišel. Učím se, abych mohl… Не «aby jsem».',
   kdyby: '«Если бы» = <b>kdyby</b> с лицом: kdybych, kdybys, kdyby, kdybychom, kdybyste + форма на -l; во второй части — bych/bys…: Kdybych měl čas, pomohl bych ti.',
-  order: 'Безударные слова стоят <b>вторыми</b> в предложении (после первого слова или группы), одной цепочкой в строгом порядке: 1) jsem, jsi, jsme, jste, bych, bys, by… 2) <b>se / si</b> 3) кому: mi, ti, mu, jí, nám, vám, jim 4) что/кого: ho, ji, to, je. Например: Včera jsem se mu ozval. Koupil bych ti to. Первыми в предложении они не стоят. jsi + se = <b>ses</b>, jsi + si = <b>sis</b>.',
+  order: 'Безударные слова стоят <b>вторыми</b> в предложении (после первого слова или группы), одной цепочкой в строгом порядке: 1) jsem, jsi, jsme, jste, bych, bys, by… 2) <b>se / si</b> 3) кому: mi, ti, mu, jí, nám, vám, jim 4) что/кого: ho, ji, to, je. Например: Včera jsem se mu ozval. Koupil bych ti to. Первыми в предложении они не стоят; в придаточном — сразу после союза: Chtěl, abych mu to vysvětlil. jsi + se обычно сливается в <b>ses</b>, jsi + si — в <b>sis</b> (zeptal ses; «zeptal jsi se» тоже допустимо).',
 };
 
 export const TOPICS = { asp: 'Вид глагола', cond: 'bych / aby / kdyby', order: 'Порядок слов' };
@@ -26,10 +26,10 @@ export const ITEMS = [
   ['Včera jsem ___ dopis a hned ho poslal.', 'napsal', 'psal|napíšu|píšu', 'Вчера я написал письмо и сразу его отправил.', 'res', 0, 'psát / napsat'],
   ['Konečně jsem ___ celou knihu.', 'přečetl', 'četl|čtu|přečtu', 'Наконец-то я прочитал всю книгу.', 'res', 0, 'číst / přečíst'],
   ['Můžeš mi ___ s tou taškou?', 'pomoct|pomoci', 'pomáhat|pomáhám|pomůžu', 'Можешь помочь мне с этой сумкой?', 'res', 0, 'pomáhat / pomoct'],
-  ['Každé ráno ___ kávu.', 'piju|piji', 'vypiju|vypil|vypít', 'Каждое утро я пью кофе.', 'rep', 0, 'pít / vypít'],
-  ['Obvykle ___ v sedm.', 'vstávám', 'vstanu|vstát|vstal', 'Обычно я встаю в семь.', 'rep', 0, 'vstávat / vstát'],
-  ['Když jsem byl malý, často jsem ___ babičce.', 'pomáhal', 'pomohl|pomůžu|pomáhám', 'Когда я был маленьким, я часто помогал бабушке.', 'rep', 0, 'pomáhat / pomoct'],
-  ['Zítra ti to ___.', 'pošlu', 'posílám|posílat|budu poslat', 'Завтра я тебе это пришлю.', 'fut', 0, 'posílat / poslat'],
+  ['Každé ráno ___ kávu.', 'piju|piji', 'vypil|vypít|vypij', 'Каждое утро я пью кофе.', 'rep', 0, 'pít / vypít'],
+  ['Obvykle ___ v sedm.', 'vstávám', 'vstát|vstal|vstaň', 'Обычно я встаю в семь.', 'rep', 0, 'vstávat / vstát'],
+  ['Když jsem byl malý, často jsem ___ babičce.', 'pomáhal', 'pomoct|pomůžu|pomáhám', 'Когда я был маленьким, я часто помогал бабушке.', 'rep', 0, 'pomáhat / pomoct'],
+  ['Zítra ti to ___.', 'pošlu', 'posílal|posílat|budu poslat', 'Завтра я тебе это пришлю.', 'fut', 0, 'posílat / poslat'],
   ['Za hodinu to ___.', 'udělám', 'dělám|dělal|udělal', 'Через час я это сделаю.', 'fut', 0, 'dělat / udělat'],
   ['Až ___ úkol, půjdeme ven.', 'uděláš', 'děláš|udělal|dělat', 'Когда сделаешь задание, пойдём гулять.', 'fut', 0, 'dělat / udělat'],
   ['Slibuju, že to ___ do pátku.', 'dodělám', 'dodělávám|dodělával|dodělat', 'Обещаю, что доделаю это до пятницы.', 'fut', 0, 'dodělávat / dodělat'],
@@ -38,7 +38,7 @@ export const ITEMS = [
   ['Začal jsem ___ tu knihu.', 'číst', 'přečíst|čtu|přečtu', 'Я начал читать эту книгу.', 'phase', 0, 'číst / přečíst'],
   ['Přestaň už ___!', 'kouřit', 'vykouřit|kouříš|vykouříš', 'Перестань уже курить!', 'phase', 0, 'kouřit / vykouřit'],
   ['Na trávník ___!', 'nevstupujte', 'nevstupte|vstupte|nevstoupíte', 'По газону не ходить!', 'neg', 0, 'vstupovat / vstoupit'],
-  ['Prosím, ___ okno.', 'otevři|otevřete', 'otvíráš|otevřeš|otevřel', 'Пожалуйста, открой окно.', 'neg', 0, 'otvírat / otevřít'],
+  ['Prosím, ___ okno.', 'otevři|otevřete', 'otvíráš|otevřeš|otevřel', 'Пожалуйста, открой окно.', 'res', 0, 'otvírat / otevřít'],
   // motion
   ['Každý den ___ do práce pěšky.', 'chodím', 'jdu|půjdu|šel', 'Каждый день я хожу на работу пешком.', 'motion', 0, 'jít / chodit'],
   ['Teď ___ do obchodu, něco potřebuješ?', 'jdu', 'chodím|chodil|chodit', 'Я сейчас иду в магазин, тебе что-нибудь нужно?', 'motion', 0, 'jít / chodit'],
