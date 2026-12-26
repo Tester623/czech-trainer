@@ -449,7 +449,7 @@ function clozeItem(k) {
   const ans = sent.slice(cl.a, cl.b);
   const { wrong, accept } = clozeOptions(cl, ans);
   const key = clozeKey(k);
-  return choiceItem({ t: 'cloze', k, sent, ru, ans, accept, cases: cl.c, w: cl.w, prep: cl.p, spec: { t: 'cloze', id: 'c|' + key, key } }, ans, wrong);
+  return choiceItem({ t: 'cloze', k, sent, ru, ans, accept, cases: cl.c, w: cl.w, prep: cl.p, why: cl.r, spec: { t: 'cloze', id: 'c|' + key, key } }, ans, wrong);
 }
 function genPrep(focus) {
   let list = cz.PREP_Q;
@@ -488,12 +488,14 @@ function consItem(it, adj, noun, num) {
     if (!ans) return null;
     const accept = new Set(make(it.c, true).map(s => s.toLowerCase()));
     for (const s of [...accept]) accept.add(s.replace(/^(\S+)/, it.p));
+    const oc = {};
+    for (const c of [1, 2, 3, 4, 6, 7]) for (const f of make(c, true)) oc[f.toLowerCase()] ||= c;
     const wrong = shuffle(uniq([2, 3, 4, 6, 7, 1].filter(c => c !== it.c).flatMap(c => make(c)).filter(s => !accept.has(s.toLowerCase()))));
     if (wrong.length < 3) return null;
     const ci = cz.CONSTRUCT.indexOf(it);
     const spec = { t: 'cons', id: `k|${ci}|${adj.w}|${noun.w}|${num}`, ci, a: adj.w, n: noun.w, num };
     const ruN = noun.ru.split(/[,;(]/)[0].trim(), ruA = adj.ru.split(/[,;(]/)[0].trim();
-    return choiceItem({ t: 'cons', p: it.p, hint: it.hint, num, adj: adj.id, noun: noun.id, ans, accept, cases: [it.c], ruHint: `${ruA} + ${ruN}`, spec }, ans, wrong);
+    return choiceItem({ t: 'cons', p: it.p, hint: it.hint, num, adj: adj.id, noun: noun.id, ans, accept, cases: [it.c], ruHint: `${ruA} + ${ruN}`, spec, oc }, ans, wrong);
   }
 }
 function genTable(focus) {
@@ -1047,32 +1049,174 @@ function typeHtml(q) {
 }
 const diaBar = () => `<div class="dia">${DIA.map(c => `<button type="button" data-act="dia" data-c="${c}">${c}</button>`).join('')}</div>`;
 
+// ---------- explanations: 1) why this case/form, 2) why this ending, 3) what was wrong with my answer ----------
+const caseRu = c => `${c}. pád — ${cz.CASES[c].ru}`;
+const numRu = n => n === 'p' ? 'мн. ч.' : 'ед. ч.';
+const slotRu = i => i % 7 === 4 ? `5. п. (звательный — обращение: Petře!)` : `${(i % 7) + 1}. п. ${i < 7 ? 'ед.' : 'мн.'} ч.`;
+// "na" has two cases: pick the meaning that goes with this one
+function prepMeaning(p, c) {
+  const parts = cz.prepInfo(p).split(' · ');
+  const hit = parts.find(x => x.startsWith(c + '. pád'));
+  return { one: (hit || parts[0] || '').replace(/^\d\. pád — /, ''), many: parts.length > 1 ? parts.join('; ') : '' };
+}
+function valNote(head, gov) { const v = VAL.find(x => x[0] === head && x[1] === gov) || VAL.find(x => x[0] === head); return v ? v[6] : ''; }
+function reasonHtml(r, c) {
+  if (!r) return '';
+  const [k, a, b] = r;
+  if (k === 'prep') {
+    const m = prepMeaning(a, c);
+    return `после предлога <b>${esc(a)}</b> → ${caseRu(c)}${m.one ? `: ${esc(m.one)}` : ''}` +
+      (m.many ? `<div class="small muted">у «${esc(a)}» несколько падежей: ${esc(m.many)}</div>` : '');
+  }
+  if (k === 'gov') { const n = valNote(a, b); return `так управляет <b>${esc(a)} ${esc(govLabel(b))}</b>${n ? `<div class="small muted">${esc(n)}</div>` : ''}`; }
+  if (k === 'qty') return `после <b>${esc(a)}</b> (сколько?) существительное всегда во 2. pád: kolik času, pět studentů, hodně práce`;
+  if (k === 'attr') return `«чего?» — слово зависит от существительного <b>${esc(a)}</b> → 2. pád, как по-русски: výsledky výzkumu — результаты исследования`;
+  if (k === 'agent') return `пассив: <b>${esc(a)}</b> кем? чем? → 7. pád — тот, кто делает действие (как по-русски: привлекаются светом)`;
+  if (k === 'be') return `<b>${esc(a)}</b> + кем? чем? → 7. pád: být učitelem — быть учителем, stát se lékařem — стать врачом`;
+  if (k === 'obj') return `прямое дополнение: <b>${esc(a)}</b> кого? что? → 4. pád (винительный), без предлога`;
+  if (k === 'dat') return `<b>${esc(a)}</b> кому? чему? → 3. pád (дательный)`;
+  if (k === 'ins') return `способ, средство: <b>${esc(a)}</b> чем? → 7. pád: jet vlakem — ехать поездом, psát tužkou`;
+  return '';
+}
+// ending: by analogy with the pattern word (vzor) the learner can look up
+const prefixLen = (x, y) => { let i = 0; while (i < x.length && x[i] === y[i]) i++; return i; };
+const ALT = [['ch', 'š'], ['k', 'c'], ['h', 'z'], ['g', 'z'], ['r', 'ř']];
+// sound changes the learner should see: pes → psa, stůl → stole, sestra → sestře
+function stemNotes(lw, low) {
+  const out = [];
+  const fl = lw.slice(0, -2) + lw.slice(-1);
+  if (/e[^aeiouyáéíóúůý]$/.test(lw) && !low.startsWith(lw) && low.startsWith(fl)) out.push(`беглое e: ${lw} → ${fl}-`);
+  if (lw.includes('ů') && !low.includes('ů') && low.includes('o')) out.push('ů → o: stůl → stolu, dům → domu');
+  const stem = lw.replace(/[aeoěuyí]$/, '');
+  for (const [a, b] of ALT) if (stem.endsWith(a) && low.startsWith(stem.slice(0, -a.length) + b) && !low.startsWith(stem)) { out.push(`чередование ${a} → ${b} перед -e/-i: ${stem}- → ${stem.slice(0, -a.length) + b}-`); break; }
+  return out;
+}
+function endingHtml(w, c, num, ans) {
+  if (w.p === 'noun' && w.f) {
+    const low = ans.toLowerCase(), lw = w.w.toLowerCase();
+    const slots = (num || 's').split('').map(n => (c - 1) + (n === 'p' ? 7 : 0));
+    const idx = slots.find(i => (w.f[i] || '').split('/').includes(low)) ?? slots[0];
+    const nr = numRu(idx < 7 ? 's' : 'p');
+    const model = w.v && byWordPos.get(w.v + '|noun');
+    const g = cz.GENDER[w.g] || '';
+    const notes = stemNotes(lw, low);
+    const tail = () => notes.length ? `<div class="small muted">${esc(notes.join('; '))}</div>` : '';
+    if (model && model.f && model.w !== w.w) {
+      const mw = model.w.toLowerCase();
+      const vs = (model.f[idx] || '').split('/').filter(Boolean);
+      const ew = low.slice(prefixLen(low, lw)), last = x => x.slice(-1).replace('ě', 'e');
+      const zero = v => v.length < mw.length && v.slice(prefixLen(v, mw)) === '';   // žena → žen
+      const hit = vs.find(v => { const em = v.slice(prefixLen(v, mw)); return em === '' && ew === '' || em && ew && last(em) === last(ew) ||
+        zero(v) && /[^aeiouyáéíóúůýě]$/.test(low); });
+      if (hit && zero(hit) && ew.startsWith('e') && low.length >= lw.length) notes.push(`без окончания, и для удобства вставляется e: ${lw} → ${low}`);
+      const many = vs.length > 1 ? ` (у ${esc(w.v)} здесь варианты: ${esc(vs.join(' / '))})` : '';
+      if (hit) return `<b>${esc(w.w)}</b> — ${esc(g)}, склоняется как <b>${esc(w.v)}</b>: ${c}. п. ${nr} ${esc(w.v)} → ${esc(hit)}${many}, значит ${esc(w.w)} → <b>${esc(ans)}</b>${tail()}`;
+      return `<b>${esc(w.w)}</b> — ${esc(g)}, образец ${esc(w.v)} (${esc(w.v)} → ${esc(vs.join(' / '))}), но у ${esc(w.w)} своя форма: ${c}. п. ${nr} → <b>${esc(ans)}</b> — её надо запомнить${tail()}`;
+    }
+    return `<b>${esc(w.w)}</b> — ${esc(g)}${w.v ? `, образец ${esc(w.v)}` : ''}: ${c}. п. ${nr} → <b>${esc(ans)}</b>${tail()}`;
+  }
+  if (w.p === 'adj' && w.a) {
+    const stem = w.w.slice(0, -1);
+    const end = ans.toLowerCase().startsWith(stem) ? ans.slice(stem.length) : '';
+    return `<b>${esc(w.w)}</b> — ${w.a === 'h' ? 'твёрдый тип, как mladý' : 'мягкий тип, как jarní'}${end ? `: окончание <b>-${esc(end)}</b>` : ''} (таблица — в «Справке» → «Прилаг.»)`;
+  }
+  return '';
+}
+function nounSlots(w, form) {
+  if (!w.f || !form) return [];
+  const low = form.toLowerCase();
+  return w.f.map((cell, i) => cell.split('/').includes(low) ? i : -1).filter(i => i >= 0);
+}
+function mineHtml(q) {
+  const my = q.userAns;
+  if (!my || q.answered === q.correct) return '';
+  let why = '';
+  if (q.t === 'cloze') {
+    const w = W[q.w];
+    const sl = nounSlots(w, my);
+    if (sl.length) why = `это ${sl.slice(0, 3).map(slotRu).join(' / ')}, а нужен ${q.cases[0]}. п.${CLOZE[q.k].n.length === 1 ? ' ' + numRu(CLOZE[q.k].n) : ''}`;
+  } else if (q.t === 'cons') {
+    const c = q.oc && q.oc[my.toLowerCase()];
+    if (c) why = `это ${caseRu(c)}, а после «${q.p}» в этом значении нужен ${q.cases[0]}. pád`;
+  } else if (q.t === 'verb') {
+    const w = W[q.id], low = my.toLowerCase();
+    const fi = w.f.findIndex(x => x.split('/').includes(low));
+    if (q.kind === 'asp') { const x = byWordPos.get(low + '|verb'); if (x) why = `${x.w} — «${firstRu(x)}», это другой глагол`; }
+    else if (/^bud(u|eš|e|eme|ete|ou) /.test(low)) why = w.asp === 'pf' && low.endsWith(' ' + w.w) ? 'budu + совершенный вид — так не говорят' : `это будущее для «${PERS[BUDU.indexOf(low.split(' ')[0])]}»`;
+    else if (fi >= 0 && fi < 6) why = `это форма для «${PERS[fi]}»${q.kind === 'fut' && w.asp === 'impf' ? ' — настоящее время' : ''}`;
+    else if (fi === 6 || (q.kind === 'past' && low.includes('l'))) why = 'это прошедшее время' + (q.kind === 'past' ? ' для другого лица' : '');
+    else if (fi === 7) why = 'это повелительное наклонение (приказ)';
+  } else if (q.t === 'gov' && q.mode === 'fill') {
+    why = `${q.head} требует ${govLabel(q.gov)}`;
+  } else if (q.t === 'word') {
+    const x = W.find(v => v.ru === my || v.w === my);
+    if (x) why = `${x.w} — ${x.ru}`;
+  }
+  return `<div class="mine">Твой ответ <b>${esc(my)}</b>${why ? ` — ${esc(why)}` : ''}</div>`;
+}
+function verbWhyHtml(q) {
+  const w = W[q.id];
+  if (q.kind === 'conj') {
+    const row = [0, 1, 2, 3, 4, 5].map(i => `${PERS[i].split(' ')[0]} <b>${esc(personForms(w, i).slice(-1)[0])}</b>`).join(', ');
+    return `${esc(w.w)}: ${row}${w.asp === 'pf' ? '<div class="small muted">совершенный вид: эти формы значат будущее (napíšu — напишу)</div>' : ''}`;
+  }
+  if (q.kind === 'past') {
+    const f = Object.fromEntries(pastForms(w));
+    return `on <b>${esc(f.on)}</b>, ona <b>${esc(f.ona)}</b>, oni <b>${esc(f.oni)}</b> · ${esc(f.on)} <b>jsem</b> (я), ${esc(f.on)} <b>jsi</b> (ты), ${esc(f.oni)} <b>jsme</b> (мы), ${esc(f.oni)} <b>jste</b> (вы)` +
+      '<div class="small muted">прошедшее = форма на -l + jsem/jsi/jsme/jste; в 3-м лице (on, ona, oni) связки нет: psal jsem, но on psal</div>';
+  }
+  if (q.kind === 'asp') {
+    const pair = (w.pair || []).map(x => byWordPos.get(x + '|verb')).filter(Boolean);
+    const [impf, pf] = w.asp === 'impf' ? [w, pair[0]] : [pair[0], w];
+    if (!impf || !pf) return esc(q.note);
+    return `<b>${esc(impf.w)}</b> — ${esc(firstRu(impf))} (несов.: процесс, повторение) ↔ <b>${esc(pf.w)}</b> — ${esc(firstRu(pf))} (сов.: результат, один раз)`;
+  }
+  if (q.kind === 'fut') {
+    return w.asp === 'pf'
+      ? `<b>${esc(w.w)}</b> — совершенный вид: будущее = формы «настоящего»: <b>${esc(q.ans)}</b>. «budu ${esc(w.w)}» — ошибка`
+      : `<b>${esc(w.w)}</b> — несовершенный вид: будущее = budu, budeš, bude… + инфинитив → <b>${esc(q.ans)}</b>`;
+  }
+  return esc(q.note);
+}
 function explainHtml(q) {
   if (q.answered === null) return '';
   const ok = q.answered === q.correct;
   let h = `<div class="explain"><span class="verdict ${ok ? 'ok' : 'bad'}">${ok ? 'Верно' : 'Неверно'}</span>`;
+  const steps = [];
   if (q.t === 'cloze') {
-    const caseTxt = q.cases.map(c => `${c}. pád (${cz.CASES[c].cz}, ${cz.CASES[c].q})`).join(' или ');
-    h += ` · ${esc(caseTxt)}`;
-    if (q.prep) h += `<br><b>${esc(q.prep)}</b> — ${esc(cz.prepInfo(q.prep))}`;
+    const c = q.cases[0], w = W[q.w];
+    h += ` · <b>${esc(q.ans)}</b>`;
+    steps.push(['Почему ' + c + '. pád', reasonHtml(q.why || (q.prep ? ['prep', q.prep] : null), c)]);
+    steps.push(['Окончание', endingHtml(w, c, CLOZE[q.k].n, q.ans)]);
     if (q.ru) h += `<div class="ru">${esc(q.ru)}</div>`;
   } else if (q.t === 'gov') {
-    h += ` · <b>${esc(q.head)}</b> ${esc(govLabel(q.gov))} — ${esc(q.ru)}<div class="ru">${esc(q.full)}${speakBtn(q.full)}</div>`;
+    h += ` · <b>${esc(q.head)}</b> ${esc(govLabel(q.gov))} — ${esc(q.ru)}`;
+    const n = valNote(q.head, q.gov);
+    if (n) steps.push(['Сравни с русским', esc(n)]);
+    steps.push(['Пример', `${esc(q.full)}${speakBtn(q.full)}`]);
   } else if (q.t === 'verb') {
-    h += ` · <b>${esc(q.ans)}</b><br><span class="small">${esc(q.note)}</span>`;
-    const w = W[q.id];
-    if (!ok) h += `<div class="small">${grammarLine(w)}</div>`;
+    h += ` · <b>${esc(q.ans)}</b>`;
+    steps.push([{ conj: 'Все формы', past: 'Прошедшее', asp: 'Вид', fut: 'Будущее' }[q.kind], verbWhyHtml(q)]);
   } else if (q.t === 'cons') {
-    const c = q.cases[0];
-    h += ` · <b>${esc(q.ans)}</b><br>${esc(q.p)} — ${esc(cz.prepInfo(q.p))}`;
+    const c = q.cases[0], adj = W[q.adj], noun = W[q.noun];
+    const parts = q.ans.split(' ');
+    h += ` · <b>${esc(q.ans)}</b>`;
+    steps.push(['Почему ' + c + '. pád', reasonHtml(['prep', q.p], c)]);
+    steps.push(['Прилагательное', endingHtml(adj, c, q.num, parts[1])]);
+    steps.push(['Существительное', endingHtml(noun, c, q.num, parts.slice(2).join(' '))]);
   } else if (q.t === 'prep') {
-    h += `<br><b>${esc(q.p)}</b> — ${esc(cz.prepInfo(q.p))}`;
+    const m = prepMeaning(q.p, q.cases[0]);
+    h += ` · <b>${esc(q.p)}</b> + ${caseRu(q.cases[0])}`;
+    steps.push(['Значение', esc(m.one) + (m.many ? `<div class="small muted">у «${esc(q.p)}» несколько падежей: ${esc(m.many)}</div>` : '')]);
   } else if (q.t === 'word') {
     const w = W[q.id];
     h += ` · <b>${esc(w.w)}</b> — ${esc(w.ru)} ${flagBtn(w.id)}`;
     const g = grammarLine(w);
     if (g) h += `<div class="small">${g}</div>`;
   }
+  h += mineHtml(q);
+  const shown = steps.filter(x => x[1]);
+  if (shown.length) h += `<div class="why">${shown.map(([t, b], i) => `<div class="step"><span class="n">${i + 1}</span><div><div class="st">${esc(t)}</div>${b}</div></div>`).join('')}</div>`;
   h += '</div>';
   const e = q.spec && S.errs[q.spec.id];
   if (!ok && q.spec) h = h.replace(/<\/div>$/, `<div class="small muted">↺ ${q.errNew ? 'добавлено в «Ошибки»' : 'в «Ошибках»'}, повтор через 10 мин</div></div>`);

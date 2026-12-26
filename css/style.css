@@ -275,3 +275,12 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border: 1px solid va
 .errlist li { align-items: flex-start; font-size: 14px; }
 .errlist li > div { flex: 1; }
 .bad-ans { color: var(--bad); margin-top: 2px; }
+
+/* explanations */
+.why { margin-top: 10px; display: grid; gap: 8px; }
+.step { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.45; }
+.step .n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 700 12px var(--round);
+  background: var(--blue-soft); color: var(--blue); margin-top: 1px; }
+.step .st { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.mine { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bad-soft); color: var(--text); font-size: 14px; }
+.mine b { color: var(--bad); }
