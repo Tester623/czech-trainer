@@ -2,6 +2,7 @@ import { review, preview, knownCard, ivlLabel } from './fsrs.js';
 import * as cz from './czech.js';
 import * as PR from './pron.js';
 import * as AS from './aspect.js';
+import * as TR from './translate.js';
 // hand-written drills that share one item shape: pron = pronouns and numerals, asp = aspect, bych/aby, word order
 const DRILL = { pron: PR, asp: AS };
 
@@ -540,6 +541,65 @@ function genHand(d, focus) {
 }
 const genPron = focus => genHand('pron', focus);
 const genAsp = () => genHand('asp');
+// translation from Russian: typed whole phrase, several right versions, the learner may overrule the check
+function genTr() {
+  const list = TR.ITEMS.map((_, i) => i);
+  let k = null;
+  for (let t = 0; t < 30 && k == null; t++) { const x = pick(list); if (!qs.recent.has('t' + x)) k = x; }
+  return trItem(k ?? pick(list));
+}
+function trItem(i) {
+  qs?.recent.add('t' + i);
+  const it = TR.ITEMS[i];
+  return { t: 'tr', i, ru: it[0], note: it[2], ans: TR.shown(it), vars: TR.variants(it), all: TR.shownAll(it), options: [], correct: 0, cases: [],
+    spec: { t: 'tr', id: 't|' + it[0], ru: it[0] } };
+}
+// word-level edit distance with the path: which words of the right version the answer lacks or has wrong
+function trDiff(my, right) {
+  const a = my.split(' '), b = right.split(' ');
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i ? (j ? 0 : i) : j));
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const mark = new Array(b.length).fill(false);
+  for (let i = a.length, j = b.length; i > 0 || j > 0;) {
+    if (i && j && d[i][j] === d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { if (a[i - 1] !== b[j - 1]) mark[j - 1] = true; i--; j--; }
+    else if (j && d[i][j] === d[i][j - 1] + 1) { mark[j - 1] = true; j--; }
+    else i--;
+  }
+  return { dist: d[a.length][b.length], mark, words: b };
+}
+function answerTr() {
+  const q = qs.cur;
+  if (!q || q.answered !== null) return;
+  const raw = ($('.typein input')?.value || '').trim();
+  const val = TR.norm(raw);
+  if (!val) return;
+  const ok = q.vars.includes(val);
+  q.typed = raw; q.userAns = raw;
+  if (!ok) {
+    const best = q.vars.map((v, j) => ({ ...trDiff(val, v), j })).sort((x, y) => x.dist - y.dist)[0];
+    const pretty = (q.all[best.j] || '').split(' ');
+    q.diff = { ...best, words: pretty.length === best.words.length ? pretty : best.words };
+    q.near = q.vars.some(v => cz.stripDiacritics(v) === cz.stripDiacritics(val));
+  }
+  q.prevErr = q.spec && S.errs[q.spec.id] ? { ...S.errs[q.spec.id] } : null;
+  q.answered = ok ? 0 : -1;
+  record(q, ok);
+  if (qs.mode === 'exam') return nextQ();
+  render();
+}
+// "my version is right too": undo the miss
+function trOverrule() {
+  const q = qs.cur;
+  if (!q || q.t !== 'tr' || q.answered === 0) return;
+  q.answered = 0; q.overruled = true;
+  qs.ok++; S.xp = (S.xp || 0) + 1; today().ok++;
+  const id = q.spec.id;
+  if (q.prevErr) S.errs[id] = q.prevErr; else delete S.errs[id];
+  if (qs.again?.has(id) && !q.prevErr) { qs.again.delete(id); qs.queue = qs.queue.filter(x => x !== id); qs.len--; }
+  const l = qs.log.findLast(x => x.q === q); if (l) l.ok = true;
+  save(); render();
+}
 function pronItem(i, d = 'pron') {
   qs?.recent.add(d + i);
   const M = DRILL[d];
@@ -706,6 +766,7 @@ function errItem(sp) {
   if (sp.t === 'gov') { const k = VAL.findIndex(v => valKey(v) === sp.key); return k < 0 ? null : govItem(k, sp.m); }
   if (sp.t === 'verb') { const w = word(sp.w, 'verb'); return w && w.f ? verbItem(w, sp.kind, sp.i) : null; }
   if (sp.t === 'pron') { const d = sp.d || 'pron', i = DRILL[d].ITEMS.findIndex(x => x[0] === sp.s && (x[0] !== '___' || x[1].split('|')[0] === sp.a)); return i < 0 ? null : pronItem(i, d); }
+  if (sp.t === 'tr') { const i = TR.ITEMS.findIndex(x => x[0] === sp.ru); return i < 0 ? null : trItem(i); }
   if (sp.t === 'fix') { const k = clozeByKey.get(sp.key); return k == null ? null : fixItem(k); }
   if (sp.t === 'build') { const k = clozeByKey.get(sp.key); return k == null ? null : buildItem(k); }
   return null;
@@ -761,6 +822,7 @@ function describeQ(q) {
   }
   if (q.t === 'fix') return `Найди ошибку: «${q.parts.map(x => x.w || x.s).join('')}». Ошибка: ${q.bad} → правильно ${q.b.ans} — ${q.cases.map(cs).join(' или ')}.${q.b.ru ? ` Перевод: ${q.b.ru}` : ''}`;
   if (q.t === 'build') return `Собрать предложение по переводу «${q.ru}». Правильно: ${q.sent}`;
+  if (q.t === 'tr') return `Перевод с русского: «${q.ru}». Правильно: ${q.ans}${q.all.length > 1 ? ` (можно и: ${q.all.slice(1, 3).join('; ')})` : ''}`;
   if (q.t === 'pron') return q.whole ? `Порядок слов: перевод «${q.ru}». Правильно: ${q.ans}` : `${DRILL[q.d].TOPICS[q.topic]}: «${q.before}___${q.after}»${q.hint ? ` (${q.hint})` : ''}. Правильно: ${q.ans}. Перевод: ${q.ru}`;
   if (q.t === 'tf') return `Верно ли написано: «${tfText(q)}»? ${q.correct === 0 ? 'Да, верно.' : `Нет: правильно ${q.b.ans}.`} ` + describeQ(q.b);
   if (q.t === 'prep') return `Падеж после предлога: ${q.p} + ?${q.ctx ? ` (${q.ctx})` : ''}. Правильно: ${cs(q.cases[0])}`;
@@ -1151,7 +1213,7 @@ function examResult() {
     <button class="btn-primary btn-wide" data-act="errs-start">Разобрать ошибки сейчас</button>`;
 }
 
-const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem, pron: genPron, asp: genAsp };
+const GEN = { word: genWord, cloze: genCloze, prep: genPrep, cons: genCons, table: genTable, gov: genGov, verb: genVerb, fix: genFix, tf: genTf, build: genBuild, match: matchItem, pron: genPron, asp: genAsp, tr: genTr };
 const isTyped = q => qs.typed && !!q.accept && !q.choiceOnly && q.t !== 'prep' && q.t !== 'word' && q.t !== 'fix' && q.t !== 'tf';
 
 // Exercises use only words the user studies or very frequent ones, in sentences without rare words.
@@ -1494,6 +1556,14 @@ function partsOf(q) {
     const n = valNote(q.head, q.gov);
     if (n) steps.push(['Сравни с русским', esc(n)]);
     steps.push(['Пример', `${esc(q.full)}${speakBtn(q.full)}`]);
+  } else if (q.t === 'tr') {
+    if (q.answered !== 0 && q.diff) {
+      h += `<div class="ru">Ближайший верный: <b>${q.diff.words.map((w, i) => q.diff.mark[i] ? `<span class="tok ok">${esc(w)}</span>` : esc(w)).join(' ')}</b></div>`;
+      if (q.near) h += '<div class="small muted">почти — не та диакритика</div>';
+      h += `<button class="btn-small" data-act="tr-ok" style="margin-top:8px">Мой вариант тоже верный</button>`;
+    } else h += q.overruled ? ' · засчитано по твоему решению' : '';
+    steps.push(['Что тренирует', esc(q.note)]);
+    steps.push(['Как сказать', `${esc(q.ans)}${speakBtn(q.ans)}${q.all.length > 1 ? `<div class="small muted">ещё можно: ${esc(q.all.slice(1, 4).join(' · '))}</div>` : ''}`]);
   } else if (q.t === 'pron') {
     h += ` · <b>${esc(q.ans)}</b>`;
     const alt = [...q.accept].filter(x => x !== q.ans.toLowerCase());
@@ -1600,6 +1670,11 @@ function renderQuiz() {
         <div class="hint"><b>${esc(q.head)}</b> — ${esc(q.ru)}</div>`;
     }
     h += isTyped(q) ? typeHtml(q) : optionsHtml(q);
+  } else if (q.t === 'tr') {
+    h += `<div class="hint">Переведи на чешский</div><div class="prompt">${esc(q.ru)}</div>`;
+    if (q.answered === null) h += `<form class="typein" data-form="tr"><input autocomplete="off" autocapitalize="sentences" autocorrect="off" spellcheck="false" lang="cs" placeholder="Напиши по-чешски">
+      <button class="btn-primary" type="submit">OK</button></form>${diaBar()}`;
+    else h += `<div class="typein"><input class="${q.answered === 0 ? 'ok' : 'bad'}" value="${esc(q.typed)}" disabled></div>`;
   } else if (q.t === 'pron') {
     const ok = q.answered === q.correct;
     const gap = q.answered === null ? '<span class="gap">___</span>' : `<span class="gap ${ok ? 'ok' : 'bad'}">${esc(q.ans)}</span>`;
@@ -1683,6 +1758,7 @@ function renderQuizDone() {
       if (q.t === 'fix') return `<li><span class="w">${esc(q.bad)} → ${esc(q.b.ans)}</span><span class="r">${esc(q.b.sent)}</span></li>`;
       if (q.t === 'tf') return `<li><span class="w">${esc(tfText(q))}</span><span class="r">${q.correct === 0 ? 'было верно' : 'правильно: ' + esc(q.b.ans)}</span></li>`;
       if (q.t === 'build') return `<li><span class="w">${esc(q.sent)}</span><span class="r">${esc(q.ru)}</span></li>`;
+      if (q.t === 'tr') return `<li><span class="w">${esc(q.ans)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'pron') return `<li><span class="w">${esc(q.full)}</span><span class="r">${esc(q.ru)}</span></li>`;
       if (q.t === 'match') return `<li><span class="w">${q.ids.filter(id => q.miss.has(id)).map(id => esc(W[id].w)).join(', ')}</span><span class="r">${q.ids.filter(id => q.miss.has(id)).map(id => esc(firstRu(W[id]))).join(', ')}</span></li>`;
       if (q.t === 'table') { const w = W[q.w]; return `<li><span class="w">${esc(w.w)}</span><span class="r">${esc(q.spec.hide.map(i => `${(i % 7) + 1}. ${i < 7 ? 'ед.' : 'мн.'} ${w.f[i]}`).join(' · '))}</span></li>`; }
@@ -1888,6 +1964,7 @@ function renderCases() {
     ${mode('cloze', C.cases, '“”', 'Предложения', 'вставь форму')}
     ${mode('pron', C.verb, '👥', 'Местоимения и числа', 'mi / mně, svůj, pět studentů')}
     ${mode('asp', C.verb, '⏳', 'Вид и порядок слов', 'psal / napsal, bych, aby, se mi')}
+    ${mode('tr', C.verb, '✍️', 'Перевод с русского', 'пишешь фразу целиком')}
     ${mode('cons', C.cases, '＋', 'Конструктор', 'v + nový dům')}
     ${mode('table', C.cases, '▦', 'Склонение', 'таблица, ввод')}
     ${mode('prep', C.cases, '→', 'Предлоги', 'какой падеж')}
@@ -2119,6 +2196,7 @@ const actions = {
   'more-new': () => { const t = today(); t.extra = (t.extra || 0) + 5; save(); ws = null; render(); },
   choose: d => (qs ? answerChoice(+d.i) : null),
   next: () => nextQ(),
+  'tr-ok': () => trOverrule(),
   quit: () => { const k = qs.kind; clearInterval(gameTick); qs = null; k === 'lazy' ? go('home') : render(); },
   'game-start': d => { startQuiz('game', { game: d.g }); },
   again: () => { const { kind, mode, focus, len, typed } = qs; startQuiz(kind, { mode, focus, len: mode === 'errs' ? 20 : len, typed }); },
@@ -2192,6 +2270,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   if (e.target.dataset.form === 'typed') { e.preventDefault(); answerTyped(); }
+  if (e.target.dataset.form === 'tr') { e.preventDefault(); answerTr(); }
 });
 document.addEventListener('change', e => {
   const t = e.target;
