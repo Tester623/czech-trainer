@@ -1,6 +1,6 @@
 // Offline cache. Bump VERSION when files change so phones pick up the new build.
-const VERSION = 'v11';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/fsrs.js', 'js/czech.js', 'js/pron.js', 'manifest.webmanifest',
+const VERSION = 'v12';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/fsrs.js', 'js/czech.js', 'js/pron.js', 'js/aspect.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-180.png', 'data/words.json', 'data/sentences.json', 'data/cloze.json', 'data/phrases.json', 'data/pairs.json', 'data/valency.json'];
 
 self.addEventListener('install', e => {
