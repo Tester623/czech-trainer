@@ -804,8 +804,9 @@ function errLater(e) {
   return `через ${ivlLabel(Math.round(ms / DAY))}`;
 }
 // ---------- export of mistakes for a review by an AI tutor ----------
-const AI_ASK = 'Я готовлюсь к экзамену по чешскому в университет (уровень B2, родной язык русский). Ниже мои ошибки из тренажёра. ' +
-  'Все они засчитаны как неверные; «Правильно» — ключ тренажёра, «Мой ответ» — что я выбрал или написал. Если считаешь, что ключ неверный, так и скажи. ' +
+const AI_ASK = () => `Я готовлюсь к экзамену по чешскому в университет (уровень B2, родной язык русский). Ниже мои ошибки из тренажёра (версия ${APP_VERSION}). ` +
+  'В каждом пункте «Правильно» — правильный ответ тренажёра, а «Мой ответ» — то, что я выбрал или написал, и тренажёр засчитал это как ошибку. ' +
+  'Не путай их: мой ответ тренажёр НЕ считал верным. Если думаешь, что сам правильный ответ тренажёра неверен, скажи об этом отдельно. ' +
   'Для каждой коротко объясни правило и почему мой ответ неверный, дай 2–3 похожих примера с переводом. ' +
   'В конце напиши, какие темы мне повторить в первую очередь.';
 function describeQ(q) {
@@ -845,11 +846,11 @@ function errsText(onlyDue) {
     const q = errItem(e.s);
     if (q) lines.push(errLine(lines.length + 1, describeQ(q), e.my, e.n));
   }
-  return lines.length ? `${AI_ASK}\n\n${lines.join('\n\n')}` : '';
+  return lines.length ? `${AI_ASK()}\n\n${lines.join('\n\n')}` : '';
 }
 function sessionErrsText() {
   const lines = qs.log.filter(x => !x.ok).map((x, i) => errLine(i + 1, describeQ(x.q), x.q.timeout ? '(не успел)' : x.q.userAns, 1));
-  return lines.length ? `${AI_ASK}\n\n${lines.join('\n\n')}` : '';
+  return lines.length ? `${AI_ASK()}\n\n${lines.join('\n\n')}` : '';
 }
 function copyText(txt, okMsg = 'Скопировано — вставь в чат с ИИ') {
   const fallback = () => {
@@ -2092,7 +2093,7 @@ function renderMore() {
       <label class="btn btn-wide" style="display:block">Загрузить из файла<input type="file" accept="application/json,.json" id="imp" hidden></label>
       <button class="btn-wide" data-act="reset" style="color:var(--bad)">Сбросить всё</button></div>
     <div class="card small muted"><b>Источники данных</b><br>Слова и формы — Wiktionary (CC BY-SA, через kaikki.org); предложения — Tatoeba (CC BY 2.0 FR);
-      частотность — OpenSubtitles (FrequencyWords, hermitdave). Интервалы повторения — алгоритм FSRS.</div>`;
+      частотность — OpenSubtitles (FrequencyWords, hermitdave). Интервалы повторения — алгоритм FSRS.<br>Версия приложения: ${APP_VERSION}</div>`;
 }
 
 // ---------- flagged translations ----------
@@ -2151,7 +2152,10 @@ function lifeXpCard(full) {
 
 // ---------- router ----------
 let route = 'home';
-function go(to) { location.hash = '#' + to; }
+// app build shown in settings and in the mistakes export; keep equal to VERSION in sw.js
+const APP_VERSION = 'v15';
+let updateReady = false;
+function go(to) { if (updateReady) { location.hash = '#' + to; return location.reload(); } location.hash = '#' + to; }
 function render() {
   const r = route.split('/')[0];
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === r));
@@ -2315,5 +2319,15 @@ addEventListener('hashchange', onRoute);
   }
   onRoute();
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
-  if ('serviceWorker' in navigator && location.protocol === 'https:' && !local) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !local) {
+    // a phone keeps the app open for days: look for a new version on every return to the app and switch to it outside a quiz
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had) return;
+      if (!qs || !qs.cur) location.reload(); else updateReady = true;
+    });
+  }
 })();

@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when files change so phones pick up the new build.
-const VERSION = 'v14';
+const VERSION = 'v15';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/fsrs.js', 'js/czech.js', 'js/pron.js', 'js/aspect.js', 'js/translate.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-180.png', 'data/words.json', 'data/sentences.json', 'data/cloze.json', 'data/phrases.json', 'data/pairs.json', 'data/valency.json'];
 
